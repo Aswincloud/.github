@@ -23,6 +23,7 @@
 | [blog](https://github.com/Aswincloud/blog) | blog.aswincloud.com - homelab & home automation | CSS | 0 | 2026-12-08 |
 | [chat](https://github.com/Aswincloud/chat) | Full-viewport iframe wrapper hosting the self-hosted Chatwoot widget at chat.aswincloud.com | HTML | 0 | 2026-11-11 |
 | [cheap-domain](https://github.com/Aswincloud/cheap-domain) *(archived)* | Get a custom subdomain under aswincloud.com for just ₹20/month | – | 0 | 2026-07-25 |
+| [flaredesk](https://github.com/Aswincloud/flaredesk) | Open-source helpdesk and ticketing that runs entirely on Cloudflare Workers: D1, R2, Durable Objects and Email Workers. Self-host with one click. | TypeScript | 0 | 2026-12-09 |
 | [gh-org-guard](https://github.com/Aswincloud/gh-org-guard) | Self-healing GitHub org governance: reconcile branch protection, merge queue, reviews & secret-hygiene across every repo — one weekly workflow. Reference implementation. | Python | 1 | 2026-11-11 |
 | [ghadiff](https://github.com/Aswincloud/ghadiff) | Python CLI to compare two GitHub Actions workflow runs — timing, status, and job/step-level diffs with text, JSON, Markdown, and HTML output | Python | 0 | 2026-11-12 |
 | [ig-voice-reply](https://github.com/Aswincloud/ig-voice-reply) | Voice-note auto-replies to one Instagram sender: Meta webhook → ElevenLabs → WAV → Graph API, on Cloudflare Workers | TypeScript | 0 | 2026-12-08 |
@@ -31,11 +32,11 @@
 | [pr-review-checker](https://github.com/Aswincloud/pr-review-checker) | Web app that analyzes GitHub PRs against CODEOWNERS to compute minimum required approvals, with AI-powered approval predictions from team history | JavaScript | 1 | 2026-12-08 |
 | [pr-sentinel](https://github.com/Aswincloud/pr-sentinel) | Alerts Slack when a PR or push in the org looks like an attack (rules + Workers AI) | TypeScript | 0 | 2026-12-08 |
 | [resume](https://github.com/Aswincloud/resume) | Aswin — Software Engineer. Resume built from HTML/CSS, auto-rendered to PDF. | HTML | 0 | 2026-12-08 |
-| [shiptrack](https://github.com/Aswincloud/shiptrack) | Free shipment tracking for Indian couriers, with email and WhatsApp alerts. Use it at shiptrack.aswincloud.com, or self-host it (Next.js + TypeScript on Cloudflare). | TypeScript | 3 | 2026-12-08 |
+| [shiptrack](https://github.com/Aswincloud/shiptrack) | Free shipment tracking for Indian couriers, with email and WhatsApp alerts. Use it at shiptrack.aswincloud.com, or self-host it (Next.js + TypeScript on Cloudflare). | TypeScript | 4 | 2026-12-08 |
 | [slack-join](https://github.com/Aswincloud/slack-join) *(archived)* | – | JavaScript | 0 | 2025-07-15 |
-| [status-page](https://github.com/Aswincloud/status-page) | 🟢 Self-hosted, BetterStack-style live status page for a home network — Cloudflare Worker + D1 + a Docker prober, with email & Slack alerts. Runs on the free tier. | TypeScript | 0 | 2026-11-24 |
+| [status-page](https://github.com/Aswincloud/status-page) | 🟢 Self-hosted, BetterStack-style live status page for a home network — Cloudflare Worker + D1 + a Docker prober, with email & Slack alerts. Runs on the free tier. | TypeScript | 0 | 2026-12-09 |
 | [tg-torrent](https://github.com/Aswincloud/tg-torrent) | Telegram bot to remotely add torrents to qBittorrent via magnet links or .torrent files | Python | 0 | 2026-12-07 |
-| [token-broker](https://github.com/Aswincloud/token-broker) | Short-lived, scoped GitHub App tokens for Actions via OIDC, so the App key never lives in GitHub | TypeScript | 0 | 2026-11-24 |
+| [token-broker](https://github.com/Aswincloud/token-broker) | Short-lived, scoped GitHub App tokens for Actions via OIDC, so the App key never lives in GitHub | TypeScript | 0 | 2026-12-09 |
 | [ttnn-ops-coverage](https://github.com/Aswincloud/ttnn-ops-coverage) | Interactive zero-dependency dashboard for the TTNN (Tenstorrent) op test matrix — every op across dtype × layout × memory, with per-config PCC/ULP accuracy and run-to-run diffs. Deploys to Cloudflare Workers. | JavaScript | 0 | 2026-12-08 |
 | [ttnn-web-calculator](https://github.com/Aswincloud/ttnn-web-calculator) | Web app to test and visualize 150+ Tenstorrent TTNN operations in real time, with PyTorch comparison | HTML | 0 | 2026-11-24 |
 | [word-game-bot](https://github.com/Aswincloud/word-game-bot) | Telegram word chain game bot (aiogram v3). Fork of jonowo/on9wordchainbot with DB-backed admin & group authorization. | Python | 0 | 2026-12-02 |
