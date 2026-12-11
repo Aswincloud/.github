@@ -1,0 +1,126 @@
+name: Dependabot auto-merge (reusable)
+
+# Merges Dependabot's patch/minor PRs once every other check on the PR has
+# passed (including the required Socket.dev supply-chain check). Majors are
+# left for a human. Called from each repo's thin caller
+# (.github/workflows/dependabot-automerge.yml, distributed by the reconciler):
+#
+#   on:
+#     pull_request_target: { types: [opened, synchronize, reopened] }
+#   jobs:
+#     dependabot:
+#       if: github.event.pull_request.user.login == 'dependabot[bot]'
+#       uses: Aswincloud/.github/.github/workflows/dependabot-merge.yml@main
+#
+# No PAT. The merge is done by the aswincloud-merger GitHub App, the only App
+# exempt from org-codeowner-review. Its 1-hour token comes from token-broker,
+# which issues it ONLY to this file on main, for pull_request_target, scoped to
+# the CALLING repo (rule "dependabot-merge"), and never for .github,
+# token-broker, keys or gh-org-guard.
+#
+# pull_request_target runs the caller and this file from their base branches,
+# so a PR can't change the code that gets the token. This job must never check
+# out or run anything from the PR: it reads PR metadata and checks via the API
+# only. The merge queue re-runs required checks before anything lands.
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      id-token: write # OIDC for token-broker
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # TODO: block once runs show the OIDC host
+
+      - name: Read update metadata
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Skip majors
+        if: steps.meta.outputs.update-type != 'version-update:semver-minor' && steps.meta.outputs.update-type != 'version-update:semver-patch'
+        env:
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: echo "↷ ${UPDATE_TYPE:-unknown update type}; leaving it for a human review."
+
+      - name: Wait for every other check (and Socket) to pass
+        id: checks
+        if: steps.meta.outputs.update-type == 'version-update:semver-minor' || steps.meta.outputs.update-type == 'version-update:semver-patch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          socket="Socket Security: Pull Request Alerts"
+          for i in $(seq 1 100); do
+            # Every check run on the PR head except auto-merge's own: this run,
+            # earlier attempts of it ("dependabot / merge"), and the legacy
+            # per-repo job ("automerge"). Otherwise one failed attempt would
+            # block every later one.
+            runs="$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+              --jq "[.check_runs[] | select(((.details_url // \"\") | contains(\"/actions/runs/$GITHUB_RUN_ID\") | not)
+                     and (.name | IN(\"dependabot / merge\", \"automerge\") | not))]")"
+            statuses="$(gh api "repos/$REPO/commits/$SHA/status" --jq '.statuses')"
+            pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")
+            pending=$(( pending + $(jq '[.[] | select(.state == "pending")] | length' <<<"$statuses") ))
+            bad=$(jq -r '[.[] | select(.conclusion | IN("failure","timed_out","cancelled","action_required","startup_failure")) | .name] | join(", ")' <<<"$runs")
+            badst=$(jq -r '[.[] | select(.state | IN("failure","error")) | .context] | join(", ")' <<<"$statuses")
+            sock=$(jq -r --arg s "$socket" '[.[] | select(.name == $s) | .conclusion] | first // "missing"' <<<"$runs")
+            if [ -n "$bad$badst" ]; then echo "✗ Failing: ${bad}${badst:+, $badst}. Not merging."; exit 1; fi
+            # Settle: all complete, Socket passed, and a few minutes in so slower
+            # CI has had time to register its checks.
+            if [ "$pending" = 0 ] && [ "$sock" = success ] && [ "$i" -ge 6 ]; then
+              echo "✓ $(jq length <<<"$runs") check(s) passed, including Socket."; exit 0
+            fi
+            sleep 30
+          done
+          echo "✗ Timed out waiting for checks."; exit 1
+
+      - name: Get a merger token from token-broker
+        id: tok
+        if: steps.checks.outcome == 'success'
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          oidc=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://token-broker.aswincloud.com" | jq -r .value)
+          body=$(jq -cn --arg r "$REPO_NAME" '{repositories:[$r], permissions:{contents:"write", pull_requests:"write"}}')
+          tok=$(curl -sSf -X POST https://token-broker.aswincloud.com/token \
+            -H "Authorization: Bearer $oidc" -H 'Content-Type: application/json' -d "$body" | jq -r .token)
+          [ -n "$tok" ] && [ "$tok" != null ]
+          echo "::add-mask::$tok"
+          echo "token=$tok" >> "$GITHUB_OUTPUT"
+
+      - name: Merge (enqueue)
+        if: steps.tok.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.tok.outputs.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: |
+          set -euo pipefail
+          # With a merge queue this enqueues (the queue sets the method and
+          # re-runs required checks); without one it squash-merges.
+          gh pr merge "$PR" --repo "$REPO" --squash
+          echo "✓ #$PR ($UPDATE_TYPE) handed to the merge queue."

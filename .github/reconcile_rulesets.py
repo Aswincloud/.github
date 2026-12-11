@@ -73,6 +73,15 @@ SOCKET_CHECK = "Socket Security: Pull Request Alerts"
 # (merge queue, no force-push/delete, required Socket check), held at FLOOR.
 NO_AUTO_APPROVE = set(filter(None, os.environ.get(
     "NO_AUTO_APPROVE", "keys,gh-org-guard,invoicer,flaredesk").split(",")))
+# aswincloud-merger GitHub App: merges Dependabot patch/minor PRs (reusable
+# dependabot-merge.yml, tokens via token-broker). The ONLY App exempt from
+# org-codeowner-review, so the merge queue accepts its merges without a review.
+# 0 = not configured yet (no exemption written).
+MERGER_APP_ID = int(os.environ.get("MERGER_APP_ID", "0") or 0)
+DEPBOT_CALLER_PATH = ".github/workflows/dependabot-automerge.yml"
+# Never auto-merge dependency bumps here (security boundary). Mirrors
+# excludeRepos of token-broker's "dependabot-merge" rule.
+NO_DEPBOT_MERGE = {".github", "token-broker", "keys", "gh-org-guard"}
 
 CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
 CALLER_PATH = ".github/workflows/auto-approve.yml"
@@ -182,6 +191,10 @@ def codeowner_payload(team, repo=None):
                 # not "exempt": it pushes, it doesn't merge reviewed PRs.
                 *([{"actor_id": README_APP_ID, "actor_type": "Integration",
                     "bypass_mode": "always"}] if repo == SELF else []),
+                # Dependabot merger: "exempt" (not "always") so its merges still
+                # go through the queue and every other baseline rule.
+                *([{"actor_id": MERGER_APP_ID, "actor_type": "Integration",
+                    "bypass_mode": "exempt"}] if MERGER_APP_ID and repo not in NO_DEPBOT_MERGE else []),
             ],
             "rules": codeowner_rules()}
 
@@ -421,6 +434,8 @@ def main():
             caller_ok, fnote = False, "excluded from auto-approve (NO_AUTO_APPROVE)"
         else:
             co_ok, caller_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_caller)
+        if name not in NO_DEPBOT_MERGE and not has_file(name, DEPBOT_CALLER_PATH, branch):
+            fnote = f"{fnote}; no Dependabot auto-merge caller".strip("; ")
         if set_note:  # surface an auto-merge settings change in the report note
             fnote = f"{fnote}; {set_note}".strip("; ") if fnote else set_note
 
