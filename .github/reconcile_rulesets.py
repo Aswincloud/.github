@@ -58,6 +58,21 @@ SELF = ".github"  # this repo hosts templates + the reusable workflow
 # Update README workflow can push its README refresh straight to main with a
 # 1-hour App token instead of opening a PR approved by a personal token.
 README_APP_ID = int(os.environ.get("README_APP_ID", "1597322"))
+# Socket.dev GitHub App (socket-security). Its "Pull Request Alerts" check is
+# required on every default branch, pinned to this integration so no other app
+# or workflow can satisfy it by posting a check with the same name. Verified to
+# report on every PR (dependency changes or not) and on merge-queue
+# (gh-readonly-queue/*) commits, so it can't strand PRs or the queue. If Socket
+# is down, org admins' break-glass bypass on org-baseline still merges.
+SOCKET_APP_ID = int(os.environ.get("SOCKET_APP_ID", "156372"))
+SOCKET_CHECK = "Socket Security: Pull Request Alerts"
+# Repos that must NOT get the auto-approve caller, CODEOWNERS or auto-merge
+# (decided 2026-12-11): keys serves the SSH keys new machines trust and
+# gh-org-guard is org security tooling, so a PR there needs a real second look;
+# invoicer and flaredesk are kept as-is by choice. They still get org-baseline
+# (merge queue, no force-push/delete, required Socket check), held at FLOOR.
+NO_AUTO_APPROVE = set(filter(None, os.environ.get(
+    "NO_AUTO_APPROVE", "keys,gh-org-guard,invoicer,flaredesk").split(",")))
 
 CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
 CALLER_PATH = ".github/workflows/auto-approve.yml"
@@ -98,9 +113,15 @@ def baseline_rules():
         # Solo org: don't wait to batch entries — a lone PR merges immediately.
         "min_entries_to_merge_wait_minutes": 0,
     }
+    checks = {
+        "strict_required_status_checks_policy": False,
+        "do_not_enforce_on_create": False,
+        "required_status_checks": [{"context": SOCKET_CHECK, "integration_id": SOCKET_APP_ID}],
+    }
     return [{"type": "deletion"}, {"type": "non_fast_forward"},
             {"type": "pull_request", "parameters": pr},
-            {"type": "merge_queue", "parameters": mq}]
+            {"type": "merge_queue", "parameters": mq},
+            {"type": "required_status_checks", "parameters": checks}]
 
 
 def codeowner_rules():
@@ -171,7 +192,8 @@ MANAGED_BASELINE = {"deletion": [], "non_fast_forward": [],
                                      "required_review_thread_resolution"],
                     "merge_queue": ["merge_method", "grouping_strategy",
                                     "min_entries_to_merge",
-                                    "min_entries_to_merge_wait_minutes"]}
+                                    "min_entries_to_merge_wait_minutes"],
+                    "required_status_checks": ["required_status_checks"]}
 
 MANAGED_CODEOWNER = {"pull_request": ["required_approving_review_count",
                                       "require_code_owner_review"]}
@@ -370,7 +392,9 @@ def main():
             rows.append((name, "skip", why))
             continue
         branch = repo["default_branch"]
-        set_note = ensure_repo_settings(name)  # enable allow_auto_merge (idempotent)
+        excluded = name in NO_AUTO_APPROVE
+        # enable allow_auto_merge (idempotent); left alone on excluded repos
+        set_note = "" if excluded else ensure_repo_settings(name)
 
         base, err = find_ruleset(name, BASELINE)
         if err:
@@ -392,7 +416,11 @@ def main():
             delete_ruleset(name, cors)
             cors = None
 
-        co_ok, caller_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_caller)
+        if excluded:
+            # No files written: without the caller this repo stays at FLOOR.
+            caller_ok, fnote = False, "excluded from auto-approve (NO_AUTO_APPROVE)"
+        else:
+            co_ok, caller_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_caller)
         if set_note:  # surface an auto-merge settings change in the report note
             fnote = f"{fnote}; {set_note}".strip("; ") if fnote else set_note
 
