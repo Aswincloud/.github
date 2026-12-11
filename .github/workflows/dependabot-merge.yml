@@ -35,7 +35,8 @@ jobs:
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+      startsWith(github.event.pull_request.head.ref, 'dependabot/') &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
     timeout-minutes: 60
     permissions:
       contents: read
@@ -71,25 +72,36 @@ jobs:
         run: |
           set -euo pipefail
           socket="Socket Security: Pull Request Alerts"
+          prev=""; stable=0
           for i in $(seq 1 100); do
-            # Every check run on the PR head except auto-merge's own: this run,
-            # earlier attempts of it ("dependabot / merge"), and the legacy
-            # per-repo job ("automerge"). Otherwise one failed attempt would
+            # Every check run on the PR head (all pages) except auto-merge's
+            # own: this run, earlier attempts ("dependabot / merge") and the
+            # legacy per-repo job ("automerge"), so one failed attempt can't
             # block every later one.
-            runs="$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-              --jq "[.check_runs[] | select(((.details_url // \"\") | contains(\"/actions/runs/$GITHUB_RUN_ID\") | not)
-                     and (.name | IN(\"dependabot / merge\", \"automerge\") | not))]")"
-            statuses="$(gh api "repos/$REPO/commits/$SHA/status" --jq '.statuses')"
+            runs="$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs' | jq -s \
+              --arg rid "/actions/runs/$GITHUB_RUN_ID" \
+              '[add[] | select(((.details_url // "") | contains($rid) | not) and (.name | IN("dependabot / merge", "automerge") | not))]')"
+            statuses="$(gh api --paginate "repos/$REPO/commits/$SHA/statuses?per_page=100" | jq -s \
+              '[add[]] | group_by(.context) | map(max_by(.id))')"   # latest state per context
             pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")
             pending=$(( pending + $(jq '[.[] | select(.state == "pending")] | length' <<<"$statuses") ))
             bad=$(jq -r '[.[] | select(.conclusion | IN("failure","timed_out","cancelled","action_required","startup_failure")) | .name] | join(", ")' <<<"$runs")
             badst=$(jq -r '[.[] | select(.state | IN("failure","error")) | .context] | join(", ")' <<<"$statuses")
             sock=$(jq -r --arg s "$socket" '[.[] | select(.name == $s) | .conclusion] | first // "missing"' <<<"$runs")
-            if [ -n "$bad$badst" ]; then echo "✗ Failing: ${bad}${badst:+, $badst}. Not merging."; exit 1; fi
-            # Settle: all complete, Socket passed, and a few minutes in so slower
-            # CI has had time to register its checks.
-            if [ "$pending" = 0 ] && [ "$sock" = success ] && [ "$i" -ge 6 ]; then
-              echo "✓ $(jq length <<<"$runs") check(s) passed, including Socket."; exit 0
+            if [ -n "$bad$badst" ]; then
+              echo "✗ Failing: ${bad}${badst:+, $badst}. Not merging (re-run this job after fixing/re-running them)."; exit 1
+            fi
+            if [ "$sock" = missing ] && [ "$i" -ge 20 ]; then
+              echo "✗ No Socket check after 10 min (PR predates the Socket app?). Comment \"@dependabot recreate\" to get one."; exit 1
+            fi
+            # Settle: all complete, Socket passed, and the set of checks
+            # unchanged across consecutive polls for 2 min after the first 3,
+            # so slower CI that registers late isn't missed.
+            names="$(jq -r '[.[].name] | sort | join("|")' <<<"$runs")|$(jq -r '[.[].context] | sort | join("|")' <<<"$statuses")"
+            if [ "$pending" = 0 ] && [ "$sock" = success ] && [ "$names" = "$prev" ]; then stable=$((stable + 1)); else stable=0; fi
+            prev="$names"
+            if [ "$stable" -ge 4 ] && [ "$i" -ge 6 ]; then
+              echo "✓ $(jq length <<<"$runs") check(s) and $(jq length <<<"$statuses") status(es) passed, including Socket."; exit 0
             fi
             sleep 30
           done
@@ -118,9 +130,12 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           # With a merge queue this enqueues (the queue sets the method and
           # re-runs required checks); without one it squash-merges.
-          gh pr merge "$PR" --repo "$REPO" --squash
+          # --match-head-commit: refuse if Dependabot pushed after the checks
+          # above were validated (the new head gets its own run).
+          gh pr merge "$PR" --repo "$REPO" --squash --match-head-commit "$SHA"
           echo "✓ #$PR ($UPDATE_TYPE) handed to the merge queue."
