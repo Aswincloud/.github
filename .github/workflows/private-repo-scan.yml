@@ -1,0 +1,174 @@
+name: Security scan (reusable)
+
+# Free security scanning for private repos, which get no CodeQL, secret
+# scanning or rulesets on the Free plan. Callers invoke this via
+#   uses: Aswincloud/.github/.github/workflows/private-repo-scan.yml@<sha>
+# on pull_request, push to the default branch, a weekly schedule and
+# workflow_dispatch.
+#
+#   tool         fails the check on                      otherwise
+#   gitleaks     any secret not in .gitleaksignore        -
+#                (PR: the PR's commits; else full history)
+#   zizmor       High-severity workflow findings          lower ones reported
+#   semgrep      NEW error-level findings in a PR         all reported
+#                (baseline = PR base)
+#   osv-scanner  never (Dependabot alerts cover this)     vulns reported
+#
+# All tools are pinned: binaries by version + SHA-256, images by digest.
+# Results go to the job summary (private repos can't upload SARIF without GHAS).
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  OSV_VERSION: 2.7.1
+  OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+  ZIZMOR_IMAGE: ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 # 1.33.1
+  SEMGREP_IMAGE: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 # 1.187.0
+
+jobs:
+  scan:
+    name: security-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out (full history for gitleaks)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks and osv-scanner (checksum-verified)
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$bin"
+          curl -sSfL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gl.tgz" | sha256sum -c -
+          tar -xzf gl.tgz gitleaks && rm gl.tgz
+          curl -sSfL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  osv-scanner" | sha256sum -c -
+          chmod +x osv-scanner
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: gitleaks (secrets)
+        id: gitleaks
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e -uo pipefail  # runner shell is "bash -e"; tools exit non-zero on findings
+          opts=()
+          if [ "$EVENT" = pull_request ]; then opts=(--log-opts="${BASE_SHA}..${HEAD_SHA}"); scope="commits in this PR"; else scope="full history"; fi
+          gitleaks git . --no-banner --redact --exit-code 1 "${opts[@]}" \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" > /dev/null 2>&1
+          rc=$?
+          n=$(jq 'length' "$RUNNER_TEMP/gitleaks.json" 2>/dev/null || echo 0)
+          {
+            echo "### 🔑 gitleaks: $n finding(s) ($scope)"
+            if [ "$n" != 0 ]; then
+              echo '| rule | file:line | commit | fingerprint (for .gitleaksignore) |'
+              echo '|---|---|---|---|'
+              jq -r '.[] | "| \(.RuleID) | \(.File):\(.StartLine) | \(.Commit[0:8]) | `\(.Fingerprint)` |"' "$RUNNER_TEMP/gitleaks.json"
+              echo
+              echo 'A real secret must be rotated (removing it from git is not enough). A public-by-design value can be allowlisted by adding its fingerprint to <code>.gitleaksignore</code>.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" -le 1 ] || { echo "::error::gitleaks failed to run (exit $rc)"; echo "failed=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [ "$n" = 0 ] || { echo "::error::gitleaks found $n secret(s); see the job summary"; echo "failed=true" >> "$GITHUB_OUTPUT"; }
+
+      - name: zizmor (workflow security)
+        id: zizmor
+        run: |
+          set +e -uo pipefail  # runner shell is "bash -e"; tools exit non-zero on findings
+          if [ ! -d .github/workflows ]; then echo "### ⚙️ zizmor: no workflows" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          docker run --rm -v "$PWD:/src:ro" -w /src "$ZIZMOR_IMAGE" --offline --format json .github/workflows \
+            > "$RUNNER_TEMP/zizmor.json" 2> "$RUNNER_TEMP/zizmor.err"
+          if ! jq -e 'type == "array"' "$RUNNER_TEMP/zizmor.json" > /dev/null 2>&1; then
+            echo "::error::zizmor failed to run: $(head -c 300 "$RUNNER_TEMP/zizmor.err")"; echo "failed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          high=$(jq '[.[] | select(.determinations.severity == "High")] | length' "$RUNNER_TEMP/zizmor.json")
+          {
+            echo "### ⚙️ zizmor: $(jq 'length' "$RUNNER_TEMP/zizmor.json") finding(s), $high High"
+            jq -r 'if length > 0 then "| severity | audit | location |\n|---|---|---|" else empty end,
+                   (.[] | "| \(.determinations.severity) | \(.ident) | \(.locations[0].symbolic.key.Local | (.verbatim_path // .given_path // "?")):\((.locations[0].concrete.location.start_point.row // 0) + 1) |")' \
+              "$RUNNER_TEMP/zizmor.json"
+            echo; echo 'Fix, or if intentional add <code># zizmor: ignore[&lt;audit&gt;]</code> on that line. See https://docs.zizmor.sh/audits/'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$high" = 0 ] || { echo "::error::zizmor found $high High-severity workflow issue(s)"; echo "failed=true" >> "$GITHUB_OUTPUT"; }
+
+      - name: Semgrep (code)
+        id: semgrep
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e -uo pipefail  # runner shell is "bash -e"; tools exit non-zero on findings
+          # The container runs as another uid: let its git trust /src, or
+          # --baseline-commit fails and silently reports nothing new.
+          run_semgrep() { docker run --rm -v "$PWD:/src" -w /src -e SEMGREP_SEND_METRICS=off \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            "$SEMGREP_IMAGE" semgrep scan --config p/default --metrics=off --json --quiet "$@"; }
+          run_semgrep > "$RUNNER_TEMP/semgrep.json" 2> "$RUNNER_TEMP/semgrep.err"
+          if ! jq -e '.results' "$RUNNER_TEMP/semgrep.json" > /dev/null 2>&1; then
+            echo "::warning::Semgrep failed to run: $(head -c 300 "$RUNNER_TEMP/semgrep.err")"; exit 0
+          fi
+          {
+            echo "### 🔎 Semgrep: $(jq '.results | length' "$RUNNER_TEMP/semgrep.json") finding(s) in the repo (report only)"
+            jq -r '.results | if length > 0 then "| severity | rule | location |\n|---|---|---|" else empty end,
+                   (.[] | "| \(.extra.severity) | \(.check_id | split(".") | last) | \(.path):\(.start.line) |")' "$RUNNER_TEMP/semgrep.json" | head -60
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT" = pull_request ]; then
+            run_semgrep --baseline-commit "$BASE_SHA" --severity ERROR > "$RUNNER_TEMP/semgrep-new.json" 2> "$RUNNER_TEMP/semgrep-new.err" || true
+            if ! jq -e '.results' "$RUNNER_TEMP/semgrep-new.json" > /dev/null 2>&1; then
+              echo "::error::Semgrep baseline comparison failed: $(head -c 300 "$RUNNER_TEMP/semgrep-new.err")"; echo "failed=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            new=$(jq '.results | length' "$RUNNER_TEMP/semgrep-new.json")
+            if [ "$new" != 0 ]; then
+              {
+                echo "#### ❌ $new new error-level Semgrep finding(s) introduced by this PR"
+                jq -r '.results[] | "- `\(.check_id | split(".") | last)` at \(.path):\(.start.line): \(.extra.message | gsub("\n"; " ") | .[0:200])"' "$RUNNER_TEMP/semgrep-new.json"
+                echo; echo 'Fix, or if it is a false positive add a <code>// nosemgrep: &lt;rule-id&gt;</code> comment on that line.'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Semgrep found $new new error-level finding(s)"; echo "failed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: OSV-Scanner (dependencies, report only)
+        run: |
+          set +e -uo pipefail  # runner shell is "bash -e"; tools exit non-zero on findings
+          osv-scanner scan source -r . --format markdown > "$RUNNER_TEMP/osv.md" 2> "$RUNNER_TEMP/osv.err"
+          rc=$?
+          {
+            echo "### 📦 OSV-Scanner (report only; Dependabot alerts also cover this)"
+            case $rc in
+              0) echo "No known vulnerabilities in lockfiles." ;;
+              1) head -c 60000 "$RUNNER_TEMP/osv.md" ;;
+              128) echo "No lockfiles found." ;;
+              *) echo "OSV-Scanner exited $rc: $(head -c 300 "$RUNNER_TEMP/osv.err")" ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Result
+        env:
+          GITLEAKS: ${{ steps.gitleaks.outputs.failed }}
+          ZIZMOR: ${{ steps.zizmor.outputs.failed }}
+          SEMGREP: ${{ steps.semgrep.outputs.failed }}
+        run: |
+          failed=""
+          [ "$GITLEAKS" = true ] && failed="$failed gitleaks"
+          [ "$ZIZMOR" = true ] && failed="$failed zizmor"
+          [ "$SEMGREP" = true ] && failed="$failed semgrep"
+          if [ -n "$failed" ]; then echo "::error::Security scan failed:$failed (details in the job summary)"; exit 1; fi
+          echo "Security scan passed."
