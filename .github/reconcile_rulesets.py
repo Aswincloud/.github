@@ -76,8 +76,8 @@ NO_AUTO_APPROVE = set(filter(None, os.environ.get(
 # aswincloud-merger GitHub App: merges Dependabot patch/minor PRs (reusable
 # dependabot-merge.yml, tokens via token-broker). The ONLY App exempt from
 # org-codeowner-review, so the merge queue accepts its merges without a review.
-# 0 = not configured yet (no exemption written).
-MERGER_APP_ID = int(os.environ.get("MERGER_APP_ID", "0") or 0)
+# App ID 6165371 (installation 191616051, all repos). 0 disables the exemption.
+MERGER_APP_ID = int(os.environ.get("MERGER_APP_ID", "6165371") or 0)
 DEPBOT_CALLER_PATH = ".github/workflows/dependabot-automerge.yml"
 # Never auto-merge dependency bumps here (security boundary). Mirrors
 # excludeRepos of token-broker's "dependabot-merge" rule.
