@@ -675,18 +675,11 @@ class TestErrorsAndBlocked:
 
 
 # --------------------------------------------------------------------------
-# Findings: code that contradicts its documented invariants. Strict xfail so
-# the suite stays green today and flips red (XPASS) once the code is fixed,
-# prompting removal of the marker. Governance behaviour is NOT changed here.
+# Regression tests for findings where the code contradicted its documented
+# invariants (failure handling in Step 1 and find_ruleset), now fixed.
 # --------------------------------------------------------------------------
 
 class TestFindings:
-    @pytest.mark.xfail(strict=True, reason=(
-        "FINDING: Step 1 ignores delete_ruleset()'s return value and sets "
-        "cors=None anyway. If the DELETE fails and the file write then fails, "
-        "the repo keeps org-codeowner-review with no auto-approve caller "
-        "(the REVIEW-without-approver state the docstring forbids) but is "
-        "reported FLOOR and the run exits 0."))
     def test_step1_delete_failure_is_reported(self, rr, fake, monkeypatch,
                                               capsys):
         wire(rr, fake, monkeypatch)
@@ -697,10 +690,6 @@ class TestFindings:
         assert rows["app"][0] in ("BLOCKED", "error")
         assert code == 1
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "FINDING: find_ruleset() does not check the return code of the "
-        "per-ruleset GET; a transient failure there raises JSONDecodeError "
-        "and aborts the whole org run instead of producing an error row."))
     def test_ruleset_detail_get_failure_is_error_row(self, rr, fake,
                                                      monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
