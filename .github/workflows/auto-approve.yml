@@ -4,7 +4,7 @@ name: Auto-approve admin PRs (reusable)
 # given org team. It ONLY approves — never merges.
 #
 # Two identities, by a hard GitHub constraint:
-#   - Membership read -> a GitHub App token (APP_ID / APP_PRIVATE_KEY).
+#   - Membership read -> a GitHub App token (aswincloud-bot client ID + APP_PRIVATE_KEY).
 #   - The approval     -> WRITE_ACCESS_PAT, a real write-collaborator USER.
 #     GitHub does NOT count an app/bot review toward a ruleset's required-approval
 #     count — only a user-with-write review does.
@@ -26,8 +26,8 @@ on:
         required: false
         default: admins
     secrets:
-      APP_ID:
-        required: true
+      APP_ID: # unused: the App is identified by its client ID below. Kept so callers passing it still validate.
+        required: false
       APP_PRIVATE_KEY:
         required: true
       WRITE_ACCESS_PAT:
@@ -54,7 +54,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.APP_ID }}
+          client-id: Iv23li2POXUppWzO63si # aswincloud-bot (App ID 1597322); client IDs are public
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: ${{ inputs.org }}
 
