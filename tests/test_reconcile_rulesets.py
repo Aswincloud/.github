@@ -83,7 +83,16 @@ class TestPayloads:
     def test_baseline_rule_set(self, rr):
         types_ = [r["type"] for r in rr.baseline_rules()]
         assert types_ == ["deletion", "non_fast_forward", "pull_request",
-                          "merge_queue", "required_status_checks"]
+                          "merge_queue", "required_status_checks",
+                          "copilot_code_review"]
+
+    def test_baseline_copilot_review_once_per_pr(self, rr):
+        # Advisory review when a PR is opened; not on drafts, not on every
+        # push (each review spends a Copilot premium request).
+        cp = next(r for r in rr.baseline_rules()
+                  if r["type"] == "copilot_code_review")
+        assert cp["parameters"] == {"review_on_push": False,
+                                    "review_draft_pull_requests": False}
 
     def test_baseline_has_no_review_gate(self, rr):
         # Docstring: approval + code-owner rules must live ONLY in the
