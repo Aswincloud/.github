@@ -4,7 +4,8 @@ CODEOWNERS and auto-approve caller files.
 
 Two rulesets, deliberately split:
   org-baseline          — block force-push + deletion, require a PR + thread
-                          resolution, and the MERGE QUEUE. 0 approvals, no
+                          resolution, the MERGE QUEUE, and an automatic
+                          Copilot review on new PRs (advisory). 0 approvals, no
                           code-owner gate. Org admins keep a break-glass bypass
                           so a bad required check can't brick a repo.
   org-codeowner-review  — 1 approval + code-owner review. Bypassable by
@@ -127,10 +128,15 @@ def baseline_rules():
         "do_not_enforce_on_create": False,
         "required_status_checks": [{"context": SOCKET_CHECK, "integration_id": SOCKET_APP_ID}],
     }
+    # Copilot reviews each PR once when it is opened (not drafts, not every
+    # push). Advisory only: it never blocks a merge. Each review uses one
+    # Copilot premium request of the PR author's plan.
+    copilot = {"review_on_push": False, "review_draft_pull_requests": False}
     return [{"type": "deletion"}, {"type": "non_fast_forward"},
             {"type": "pull_request", "parameters": pr},
             {"type": "merge_queue", "parameters": mq},
-            {"type": "required_status_checks", "parameters": checks}]
+            {"type": "required_status_checks", "parameters": checks},
+            {"type": "copilot_code_review", "parameters": copilot}]
 
 
 def codeowner_rules():
@@ -206,7 +212,9 @@ MANAGED_BASELINE = {"deletion": [], "non_fast_forward": [],
                     "merge_queue": ["merge_method", "grouping_strategy",
                                     "min_entries_to_merge",
                                     "min_entries_to_merge_wait_minutes"],
-                    "required_status_checks": ["required_status_checks"]}
+                    "required_status_checks": ["required_status_checks"],
+                    "copilot_code_review": ["review_on_push",
+                                            "review_draft_pull_requests"]}
 
 MANAGED_CODEOWNER = {"pull_request": ["required_approving_review_count",
                                       "require_code_owner_review"]}
