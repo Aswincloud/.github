@@ -129,8 +129,13 @@ def baseline_rules():
         "required_status_checks": [{"context": SOCKET_CHECK, "integration_id": SOCKET_APP_ID}],
     }
     # Copilot reviews each PR once when it is opened (not drafts, not every
-    # push). Advisory only: it never blocks a merge. Each review uses one
-    # Copilot premium request of the PR author's plan.
+    # push). Its review never counts as approval or rejection, but its inline
+    # comments are review threads, and required_review_thread_resolution above
+    # means they must be resolved (fixed or answered) before merging, exactly
+    # like CodeRabbit's. That is intended: findings get handled, not ignored.
+    # Copilot does not review bot-authored PRs (Dependabot, nightly agent), so
+    # automated merges are unaffected. Each review uses one Copilot premium
+    # request of the PR author's plan.
     copilot = {"review_on_push": False, "review_draft_pull_requests": False}
     return [{"type": "deletion"}, {"type": "non_fast_forward"},
             {"type": "pull_request", "parameters": pr},
