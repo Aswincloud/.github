@@ -31,9 +31,9 @@
 | [invoicer](https://github.com/Aswincloud/invoicer) | Create, preview, download and email professional invoices. Cloudflare Pages + Functions + D1. | JavaScript | 0 | 2026-12-14 |
 | [keys](https://github.com/Aswincloud/keys) | SSH public keys served from a Cloudflare Worker at keys.aswincloud.com | Shell | 0 | 2026-12-13 |
 | [pr-review-checker](https://github.com/Aswincloud/pr-review-checker) | Web app that analyzes GitHub PRs against CODEOWNERS to compute minimum required approvals, with AI-powered approval predictions from team history | JavaScript | 1 | 2026-12-13 |
-| [pr-sentinel](https://github.com/Aswincloud/pr-sentinel) | Alerts Slack when a PR or push in the org looks like an attack (rules + Workers AI) | TypeScript | 0 | 2026-12-14 |
+| [pr-sentinel](https://github.com/Aswincloud/pr-sentinel) | Alerts Slack when a PR or push in the org looks like an attack (rules + Workers AI) | TypeScript | 0 | 2026-12-16 |
 | [resume](https://github.com/Aswincloud/resume) | Aswin — Software Engineer. Resume built from HTML/CSS, auto-rendered to PDF. | HTML | 0 | 2026-12-14 |
-| [shiptrack](https://github.com/Aswincloud/shiptrack) | Free shipment tracking for Indian couriers, with email and WhatsApp alerts. Use it at shiptrack.aswincloud.com, or self-host it (Next.js + TypeScript on Cloudflare). | TypeScript | 4 | 2026-12-14 |
+| [shiptrack](https://github.com/Aswincloud/shiptrack) | Free shipment tracking for Indian couriers, with email and WhatsApp alerts. Use it at shiptrack.aswincloud.com, or self-host it (Next.js + TypeScript on Cloudflare). | TypeScript | 4 | 2026-12-16 |
 | [slack-join](https://github.com/Aswincloud/slack-join) *(archived)* | – | JavaScript | 0 | 2025-07-15 |
 | [status-page](https://github.com/Aswincloud/status-page) | 🟢 Self-hosted, BetterStack-style live status page for a home network — Cloudflare Worker + D1 + a Docker prober, with email & Slack alerts. Runs on the free tier. | TypeScript | 0 | 2026-12-14 |
 | [tg-torrent](https://github.com/Aswincloud/tg-torrent) | Telegram bot to remotely add torrents to qBittorrent via magnet links or .torrent files | Python | 0 | 2026-12-11 |
