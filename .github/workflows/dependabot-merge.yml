@@ -12,6 +12,10 @@ name: Dependabot auto-merge (reusable)
 #       if: github.event.pull_request.user.login == 'dependabot[bot]'
 #       uses: Aswincloud/.github/.github/workflows/dependabot-merge.yml@main
 #
+# Keep callers on @main — do NOT pin this one to a tag or SHA like auto-approve.yml:
+# token-broker trusts only job_workflow_ref ...dependabot-merge.yml@refs/heads/main,
+# so a pinned caller gets no token and auto-merge stops everywhere.
+#
 # No PAT. The merge is done by the aswincloud-merger GitHub App, the only App
 # exempt from org-codeowner-review. Its 1-hour token comes from token-broker,
 # which issues it ONLY to this file on main, for pull_request_target, scoped to

@@ -9,7 +9,14 @@ name: Auto-approve admin PRs (reusable)
 #     GitHub does NOT count an app/bot review toward a ruleset's required-approval
 #     count — only a user-with-write review does.
 #
-# Callers invoke this via `uses: Aswincloud/.github/.github/workflows/auto-approve.yml@main`
+# Callers invoke this via
+#   `uses: Aswincloud/.github/.github/workflows/auto-approve.yml@<commit-sha> # vX.Y.Z`
+# pinned to a release tag's commit, never @main: this job holds WRITE_ACCESS_PAT, so
+# a merge here must not reach every repo until each one takes the bump.
+# To release a change: merge it, push a new vX.Y.Z tag on that main commit (only
+# admins can; ruleset protect-release-tags), update the SHA in
+# .github/templates/auto-approve-caller.yml.tmpl by hand (Dependabot doesn't read
+# templates), and Dependabot opens the bump PRs in the caller repos.
 # from a `pull_request_target` trigger, passing `secrets: inherit`.
 
 on:

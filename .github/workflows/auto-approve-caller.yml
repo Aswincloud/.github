@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   approve:
-    uses: Aswincloud/.github/.github/workflows/auto-approve.yml@main
+    uses: Aswincloud/.github/.github/workflows/auto-approve.yml@e056fabd9e5a10d6f6e614065190190585af8c70 # v1.0.0
     secrets:
       APP_ID: ${{ secrets.APP_ID }}
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
