@@ -13,7 +13,9 @@ TMPL_CALLER = ".github/templates/auto-approve-caller.yml.tmpl"
 CO_FILE = ".github/CODEOWNERS"
 CALLER = ".github/workflows/auto-approve.yml"
 DEPBOT = ".github/workflows/dependabot-automerge.yml"
-ALL_FILES = (CO_FILE, CALLER, DEPBOT)
+DEPCFG = ".github/dependabot.yml"
+TMPL_DEPCFG = ".github/templates/dependabot.yml.tmpl"
+ALL_FILES = (CO_FILE, CALLER, DEPBOT, DEPCFG)
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -404,14 +406,14 @@ class TestClassification:
 
     def test_missing_depbot_caller_is_noted(self, rr, fake, monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "app", files=(CO_FILE, CALLER))
+        in_sync_repo(rr, fake, "app", files=(CO_FILE, CALLER, DEPCFG))
         code, rows, _ = run_main(rr, capsys)
         assert rows["app"] == ("REVIEW", "no Dependabot auto-merge caller")
         assert fake.writes == []
 
     def test_no_depbot_merge_repo_not_nagged(self, rr, fake, monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "token-broker", files=(CO_FILE, CALLER))
+        in_sync_repo(rr, fake, "token-broker", files=(CO_FILE, CALLER, DEPCFG))
         code, rows, _ = run_main(rr, capsys)
         assert rows["token-broker"] == ("in-sync", "")
 
@@ -520,6 +522,66 @@ class TestDeadlockOrdering:
         fake.add_repo("app")
         assert rr.ensure_files("app", "main", "co", "caller") == (True, True, "")
         assert fake.files["app"] == {CO_FILE, CALLER}
+
+    def test_new_caller_brings_dependabot_config(self, rr, fake, monkeypatch):
+        # The caller is pinned to a release; without github-actions updates the
+        # pin would never move, so onboarding writes a Dependabot config too.
+        wire(rr, fake, monkeypatch)
+        fake.add_repo("app")
+        assert rr.ensure_files("app", "main", "co", "caller", "dep") == \
+            (True, True, "")
+        assert fake.files["app"] == {CO_FILE, CALLER, DEPCFG}
+
+    @pytest.mark.parametrize("existing", [DEPCFG, ".github/dependabot.yaml"])
+    def test_existing_dependabot_config_never_overwritten(self, rr, fake,
+                                                          monkeypatch, existing):
+        wire(rr, fake, monkeypatch)
+        fake.add_repo("app", files=(existing,))
+        rr.ensure_files("app", "main", "co", "caller", "dep")
+        assert [c.path.rsplit("/contents/", 1)[1] for c in fake.writes] == \
+            [CO_FILE, CALLER]
+
+    def test_present_caller_does_not_write_dependabot(self, rr, fake,
+                                                      monkeypatch):
+        # Existing repos sit behind their review gate: report, never write.
+        wire(rr, fake, monkeypatch)
+        fake.add_repo("app", files=(CO_FILE, CALLER))
+        assert rr.ensure_files("app", "main", "co", "caller", "dep") == \
+            (True, True, "")
+        assert fake.writes == []
+
+    def test_failed_caller_write_skips_dependabot(self, rr, fake, monkeypatch):
+        wire(rr, fake, monkeypatch)
+        fake.add_repo("app", files=(CO_FILE,))
+        fake.fail("PUT", CALLER, "HTTP 403: Resource not accessible by integration")
+        co, caller, note = rr.ensure_files("app", "main", "co", "caller", "dep")
+        assert (co, caller) == (True, False)
+        assert DEPCFG not in fake.files["app"]
+
+    def test_onboarding_in_main_writes_dependabot(self, rr, fake, monkeypatch,
+                                                  capsys):
+        wire(rr, fake, monkeypatch)
+        fake.templates[TMPL_DEPCFG] = "version: 2\n"
+        fake.add_repo("app", files=(DEPBOT,))
+        code, rows, _ = run_main(rr, capsys)
+        assert DEPCFG in fake.files["app"]
+        assert "Dependabot config" not in rows["app"][1]
+
+    def test_caller_without_dependabot_is_noted(self, rr, fake, monkeypatch,
+                                                capsys):
+        wire(rr, fake, monkeypatch)
+        in_sync_repo(rr, fake, "app", files=(CO_FILE, CALLER, DEPBOT))
+        code, rows, _ = run_main(rr, capsys)
+        assert rows["app"] == ("REVIEW", "no Dependabot config (auto-approve pin never bumped)")
+        assert fake.writes == []
+
+    def test_excluded_repo_not_nagged_about_dependabot(self, load, fake,
+                                                       monkeypatch, capsys):
+        mod = load(NO_AUTO_APPROVE="invoicer")
+        wire(mod, fake, monkeypatch)
+        fake.add_repo("invoicer", files=(DEPBOT,))
+        code, rows, _ = run_main(mod, capsys)
+        assert "Dependabot config" not in rows["invoicer"][1]
 
     def test_ensure_files_on_self_never_writes(self, rr, fake, monkeypatch):
         wire(rr, fake, monkeypatch)
