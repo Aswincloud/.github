@@ -88,6 +88,10 @@ CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
 CALLER_PATH = ".github/workflows/auto-approve.yml"
 TMPL_CODEOWNERS = ".github/templates/CODEOWNERS.tmpl"
 TMPL_CALLER = ".github/templates/auto-approve-caller.yml.tmpl"
+# The caller pins auto-approve.yml to a release commit, so a repo needs
+# Dependabot github-actions updates to ever receive a new release.
+DEPENDABOT_PATHS = [".github/dependabot.yml", ".github/dependabot.yaml"]
+TMPL_DEPENDABOT = ".github/templates/dependabot.yml.tmpl"
 
 
 def gh(path, *extra, method=None, body=None):
@@ -348,6 +352,10 @@ def put_file(repo, path, content, branch, msg):
     return r.stderr.strip()[:70]
 
 
+def has_dependabot(repo, branch):
+    return any(has_file(repo, p, branch) for p in DEPENDABOT_PATHS)
+
+
 def ensure_repo_settings(repo):
     """Idempotently enable allow_auto_merge so PRs can use the merge queue /
     'Merge when ready'. Returns a short note if it changed something, else ''."""
@@ -366,8 +374,12 @@ def ensure_repo_settings(repo):
     return "auto-merge on" if w.returncode == 0 else "auto-merge FAILED"
 
 
-def ensure_files(repo, branch, tmpl_co, tmpl_caller):
-    """Return (co_ok, caller_ok, note). Writes missing files to the default branch."""
+def ensure_files(repo, branch, tmpl_co, tmpl_caller, tmpl_dependabot=None):
+    """Return (co_ok, caller_ok, note). Writes missing files to the default branch.
+
+    When this run writes the caller, also write a Dependabot config if the repo
+    has none: the caller is pinned to a release, and without github-actions
+    updates it would never be bumped. Existing configs are never touched."""
     co_ok = any(has_file(repo, p, branch) for p in CODEOWNERS_PATHS)
     caller_ok = has_file(repo, CALLER_PATH, branch)
     if repo == SELF:
@@ -391,8 +403,15 @@ def ensure_files(repo, branch, tmpl_co, tmpl_caller):
                 notes.append(f"caller:{n}")
             else:
                 caller_ok = True
+                if tmpl_dependabot is not None and not has_dependabot(repo, branch):
+                    n = put_file(repo, DEPENDABOT_PATHS[0], tmpl_dependabot, branch,
+                                 "ci: add Dependabot github-actions updates (reconciler)")
+                    if n:
+                        notes.append(f"dependabot:{n}")
         else:
             notes.append("would add caller")
+            if tmpl_dependabot is not None and not has_dependabot(repo, branch):
+                notes.append("would add Dependabot config")
     return co_ok, caller_ok, "; ".join(notes)
 
 
@@ -414,6 +433,7 @@ def main():
 
     tmpl_co = read_template(TMPL_CODEOWNERS)
     tmpl_caller = read_template(TMPL_CALLER)
+    tmpl_dependabot = read_template(TMPL_DEPENDABOT)
 
     want_base = norm(baseline_rules(), MANAGED_BASELINE,
                      baseline_payload()["bypass_actors"])
@@ -465,9 +485,14 @@ def main():
             # No files written: without the caller this repo stays at FLOOR.
             caller_ok, fnote = False, "excluded from auto-approve (NO_AUTO_APPROVE)"
         else:
-            co_ok, caller_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_caller)
+            co_ok, caller_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_caller,
+                                                   tmpl_dependabot)
         if name not in NO_DEPBOT_MERGE and not has_file(name, DEPBOT_CALLER_PATH, branch):
             fnote = f"{fnote}; no Dependabot auto-merge caller".strip("; ")
+        if caller_ok and name != SELF and not has_dependabot(name, branch):
+            # Existing repo with a pinned caller but nothing to bump it: report,
+            # don't write (its review gate is up; fix it with a PR).
+            fnote = f"{fnote}; no Dependabot config (auto-approve pin never bumped)".strip("; ")
         if set_note:  # surface an auto-merge settings change in the report note
             fnote = f"{fnote}; {set_note}".strip("; ") if fnote else set_note
 
