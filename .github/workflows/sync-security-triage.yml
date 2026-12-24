@@ -44,9 +44,14 @@ jobs:
           client-id: Iv23liEC27bVwPXl6uc7 # aswincloud-boards (App ID 6376407); client IDs are public
           private-key: ${{ secrets.BOARDS_APP_PRIVATE_KEY }}
           owner: Aswincloud
+          # Only what this sync uses, not everything the App is granted.
+          permission-organization-projects: write
+          permission-vulnerability-alerts: read
+          permission-security-events: read
+          permission-secret-scanning-alerts: read
       - name: Sync security triage board
         env:
-          # Short-lived token from the aswincloud-boards App (org Projects write;
-          # read-only PRs and security alerts). Replaces the Projects PAT.
+          # Short-lived token from the aswincloud-boards App, limited to org
+          # Projects write and security alerts read. Replaces the Projects PAT.
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 scripts/sync_security_triage.py
