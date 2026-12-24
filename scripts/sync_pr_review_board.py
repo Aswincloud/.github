@@ -6,8 +6,9 @@ Fully automated — run on a schedule. No manual board edits required.
   * Every OPEN pull request across all org repos is added to the board (Status = Todo).
   * Any board item whose PR has since been MERGED or CLOSED is moved to Status = Done.
 
-Requires an env var GH_TOKEN holding a PAT/token with `project` + `repo` scope,
-because the default GITHUB_TOKEN cannot write to organization Projects v2.
+Requires an env var GH_TOKEN with org Projects write and pull-request read: in CI,
+a short-lived token from the aswincloud-boards GitHub App (the default
+GITHUB_TOKEN cannot write to organization Projects v2).
 """
 import json
 import os

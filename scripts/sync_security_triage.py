@@ -17,7 +17,8 @@ treating the source as "empty" — otherwise a transient 403/5xx would wipe the
 board to Done. A source is only trusted as truly-empty on an HTTP 200.
 
 Env:
-  GH_TOKEN  PAT with project (write) + dependabot/secret/code-scanning alerts (read).
+  GH_TOKEN  token with org Projects (write) + Dependabot/secret/code-scanning alerts
+            (read): in CI, a short-lived aswincloud-boards GitHub App token.
 """
 import json, os, sys, urllib.request, urllib.error
 
