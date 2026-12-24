@@ -1,7 +1,6 @@
 version: 2
 updates:
-  # Keeps action pins current, including the auto-approve caller pinned to an
-  # Aswincloud/.github release (bumped when a new vX.Y.Z tag is pushed there).
+  # Keeps action pins current (org policy: every action is pinned to a full SHA).
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
@@ -16,7 +15,7 @@ updates:
       - github-actions
     groups:
       # Minor/patch only: dependabot-merge leaves majors for a human, so a major
-      # in the same group would hold back a bump of the pinned auto-approve.
+      # in the same group would hold back the safe bumps.
       actions:
         patterns: ["*"]
         update-types: ["minor", "patch"]

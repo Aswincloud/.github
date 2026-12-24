@@ -9,13 +9,11 @@ import pytest
 from conftest import ORG, RECONCILER, TEAM_ID, FakeGitHub, load_module
 
 TMPL_CO = ".github/templates/CODEOWNERS.tmpl"
-TMPL_CALLER = ".github/templates/auto-approve-caller.yml.tmpl"
 CO_FILE = ".github/CODEOWNERS"
-CALLER = ".github/workflows/auto-approve.yml"
 DEPBOT = ".github/workflows/dependabot-automerge.yml"
 DEPCFG = ".github/dependabot.yml"
 TMPL_DEPCFG = ".github/templates/dependabot.yml.tmpl"
-ALL_FILES = (CO_FILE, CALLER, DEPBOT, DEPCFG)
+ALL_FILES = (CO_FILE, DEPBOT, DEPCFG)
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -28,7 +26,7 @@ def load(monkeypatch):
     def _load(dry_run=False, **env):
         base = {"ORG": ORG, "DRY_RUN": "true" if dry_run else "false",
                 "BYPASS_TEAM": None, "README_APP_ID": None,
-                "SOCKET_APP_ID": None, "NO_AUTO_APPROVE": None,
+                "SOCKET_APP_ID": None, "FLOOR_ONLY": None,
                 "MERGER_APP_ID": None, "GITHUB_STEP_SUMMARY": None}
         base.update(env)
         return load_module(RECONCILER, "reconcile_rulesets", monkeypatch, base)
@@ -42,8 +40,7 @@ def rr(load):
 
 @pytest.fixture
 def fake():
-    return FakeGitHub(templates={TMPL_CO: "* @test-org/admins\n",
-                                 TMPL_CALLER: "name: caller\n"})
+    return FakeGitHub(templates={TMPL_CO: "* @test-org/admins\n"})
 
 
 def wire(mod, fake, monkeypatch):
@@ -374,11 +371,11 @@ class TestClassification:
 
     @pytest.mark.parametrize("repo", ["keys", "gh-org-guard", "invoicer",
                                       "flaredesk"])
-    def test_no_auto_approve_default_list(self, rr, repo):
-        assert repo in rr.NO_AUTO_APPROVE
+    def test_floor_only_default_list(self, rr, repo):
+        assert repo in rr.FLOOR_ONLY
 
-    def test_no_auto_approve_env_override(self, load):
-        assert load(NO_AUTO_APPROVE="a,,b").NO_AUTO_APPROVE == {"a", "b"}
+    def test_floor_only_env_override(self, load):
+        assert load(FLOOR_ONLY="a,,b").FLOOR_ONLY == {"a", "b"}
 
     def test_excluded_repo_held_at_floor_without_files(self, rr, fake,
                                                        monkeypatch, capsys):
@@ -386,8 +383,7 @@ class TestClassification:
         fake.add_repo("keys", auto_merge=False)
         code, rows, _ = run_main(rr, capsys)
         assert code == 0
-        assert rows["keys"] == ("FLOOR",
-                                "excluded from auto-approve (NO_AUTO_APPROVE)")
+        assert rows["keys"] == ("FLOOR", "held at floor (FLOOR_ONLY)")
         # no file writes, no allow_auto_merge PATCH, only the baseline POST
         assert [(c.method, c.path) for c in fake.writes] == [
             ("POST", f"repos/{ORG}/keys/rulesets")]
@@ -406,23 +402,21 @@ class TestClassification:
 
     def test_missing_depbot_caller_is_noted(self, rr, fake, monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "app", files=(CO_FILE, CALLER, DEPCFG))
+        in_sync_repo(rr, fake, "app", files=(CO_FILE, DEPCFG))
         code, rows, _ = run_main(rr, capsys)
         assert rows["app"] == ("REVIEW", "no Dependabot auto-merge caller")
         assert fake.writes == []
 
     def test_no_depbot_merge_repo_not_nagged(self, rr, fake, monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "token-broker", files=(CO_FILE, CALLER, DEPCFG))
+        in_sync_repo(rr, fake, "token-broker", files=(CO_FILE, DEPCFG))
         code, rows, _ = run_main(rr, capsys)
         assert rows["token-broker"] == ("in-sync", "")
 
-    def test_self_repo_caller_considered_present(self, rr, fake, monkeypatch,
-                                                 capsys):
+    def test_self_repo_manages_its_own_files(self, rr, fake, monkeypatch,
+                                             capsys):
         wire(rr, fake, monkeypatch)
-        # .github hosts the reusable auto-approve.yml at CALLER_PATH; its own
-        # caller has a different filename, so no caller write is attempted.
-        in_sync_repo(rr, fake, ".github", files=(CO_FILE, CALLER))
+        in_sync_repo(rr, fake, ".github", files=(CO_FILE,))
         code, rows, _ = run_main(rr, capsys)
         assert rows[".github"] == ("in-sync", "")
         assert fake.writes == []
@@ -443,26 +437,24 @@ class TestClassification:
 # --------------------------------------------------------------------------
 
 class TestDeadlockOrdering:
-    @pytest.mark.parametrize("missing", [CALLER, CO_FILE])
-    def test_review_repo_missing_file_drops_writes_then_raises(
-            self, rr, fake, monkeypatch, capsys, missing):
+    def test_review_repo_missing_codeowners_drops_writes_then_raises(
+            self, rr, fake, monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "app",
-                     files=tuple(f for f in ALL_FILES if f != missing))
+        in_sync_repo(rr, fake, "app", files=(DEPBOT, DEPCFG))
         old_id = fake.ruleset_by_name("app", "org-codeowner-review")["id"]
         code, rows, _ = run_main(rr, capsys)
         assert code == 0
         seq = [(c.method, c.path) for c in fake.writes]
         assert seq == [
             ("DELETE", f"repos/{ORG}/app/rulesets/{old_id}"),
-            ("PUT", f"repos/{ORG}/app/contents/{missing}"),
+            ("PUT", f"repos/{ORG}/app/contents/{CO_FILE}"),
             ("POST", f"repos/{ORG}/app/rulesets"),
         ]
         assert fake.writes[2].body["name"] == "org-codeowner-review"
         assert rows["app"][0] == "REVIEW"
 
-    def test_fresh_repo_codeowner_only_after_both_files(self, rr, fake,
-                                                        monkeypatch, capsys):
+    def test_fresh_repo_codeowner_only_after_the_file(self, rr, fake,
+                                                      monkeypatch, capsys):
         wire(rr, fake, monkeypatch)
         fake.add_repo("app", files=(DEPBOT,))
         run_main(rr, capsys)
@@ -470,9 +462,20 @@ class TestDeadlockOrdering:
                      if c.method == "PUT" and "/contents/" in c.path]
         co_post = fake.index(lambda c: c.method == "POST" and
                              c.body["name"] == "org-codeowner-review")
-        assert len(file_puts) == 2
+        assert len(file_puts) == 1
         assert co_post is not None and co_post > max(file_puts)
-        assert fake.files["app"] >= {CO_FILE, CALLER}
+        assert CO_FILE in fake.files["app"]
+
+    def test_repo_without_auto_approve_workflow_keeps_review_gate(
+            self, rr, fake, monkeypatch, capsys):
+        # The admins team is exempt from the rule, so the gate must not depend
+        # on (or bring back) the retired auto-approve workflow.
+        wire(rr, fake, monkeypatch)
+        in_sync_repo(rr, fake, "app")
+        code, rows, _ = run_main(rr, capsys)
+        assert rows["app"] == ("in-sync", "")
+        assert fake.writes == []
+        assert ".github/workflows/auto-approve.yml" not in fake.files["app"]
 
     @pytest.mark.parametrize("stderr,note", [
         ("Resource not accessible by integration (HTTP 403)",
@@ -485,12 +488,12 @@ class TestDeadlockOrdering:
     def test_file_write_failure_holds_at_floor(self, rr, fake, monkeypatch,
                                                capsys, stderr, note):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "app", files=(CO_FILE, DEPBOT))
+        in_sync_repo(rr, fake, "app", files=(DEPBOT, DEPCFG))
         fake.fail("PUT", "/contents/", stderr)
         code, rows, _ = run_main(rr, capsys)
         # dropped to FLOOR, NOT re-raised, and that is not an error
         assert code == 0
-        assert rows["app"] == ("FLOOR", f"caller:{note}")
+        assert rows["app"] == ("FLOOR", f"CODEOWNERS:{note}")
         assert fake.ruleset_by_name("app", "org-codeowner-review") is None
         assert fake.ruleset_by_name("app", "org-baseline") is not None
         assert not any(c.method in ("POST", "PUT") and c.body and
@@ -498,11 +501,11 @@ class TestDeadlockOrdering:
                        for c in fake.writes)
 
     def test_missing_template_means_floor(self, rr, fake, monkeypatch, capsys):
-        fake.templates.pop(TMPL_CALLER)
+        fake.templates.pop(TMPL_CO)
         wire(rr, fake, monkeypatch)
-        fake.add_repo("app", files=(CO_FILE, DEPBOT))
+        fake.add_repo("app", files=(DEPBOT, DEPCFG))
         code, rows, _ = run_main(rr, capsys)
-        assert rows["app"] == ("FLOOR", "no auto-approver yet -> floor only")
+        assert rows["app"] == ("FLOOR", "no CODEOWNERS -> floor only")
         assert all(c.body["name"] == "org-baseline"
                    for c in ruleset_writes(fake))
 
@@ -520,42 +523,40 @@ class TestDeadlockOrdering:
     def test_ensure_files_reports_written_files(self, rr, fake, monkeypatch):
         wire(rr, fake, monkeypatch)
         fake.add_repo("app")
-        assert rr.ensure_files("app", "main", "co", "caller") == (True, True, "")
-        assert fake.files["app"] == {CO_FILE, CALLER}
+        assert rr.ensure_files("app", "main", "co") == (True, "")
+        assert fake.files["app"] == {CO_FILE}
 
-    def test_new_caller_brings_dependabot_config(self, rr, fake, monkeypatch):
-        # The caller is pinned to a release; without github-actions updates the
-        # pin would never move, so onboarding writes a Dependabot config too.
+    def test_onboarding_brings_dependabot_config(self, rr, fake, monkeypatch):
+        # Actions are SHA-pinned; without github-actions updates the pins would
+        # never move, so onboarding writes a Dependabot config too.
         wire(rr, fake, monkeypatch)
         fake.add_repo("app")
-        assert rr.ensure_files("app", "main", "co", "caller", "dep") == \
-            (True, True, "")
-        assert fake.files["app"] == {CO_FILE, CALLER, DEPCFG}
+        assert rr.ensure_files("app", "main", "co", "dep") == (True, "")
+        assert fake.files["app"] == {CO_FILE, DEPCFG}
 
     @pytest.mark.parametrize("existing", [DEPCFG, ".github/dependabot.yaml"])
     def test_existing_dependabot_config_never_overwritten(self, rr, fake,
                                                           monkeypatch, existing):
         wire(rr, fake, monkeypatch)
         fake.add_repo("app", files=(existing,))
-        rr.ensure_files("app", "main", "co", "caller", "dep")
+        rr.ensure_files("app", "main", "co", "dep")
         assert [c.path.rsplit("/contents/", 1)[1] for c in fake.writes] == \
-            [CO_FILE, CALLER]
+            [CO_FILE]
 
-    def test_present_caller_does_not_write_dependabot(self, rr, fake,
+    def test_onboarded_repo_does_not_write_dependabot(self, rr, fake,
                                                       monkeypatch):
         # Existing repos sit behind their review gate: report, never write.
         wire(rr, fake, monkeypatch)
-        fake.add_repo("app", files=(CO_FILE, CALLER))
-        assert rr.ensure_files("app", "main", "co", "caller", "dep") == \
-            (True, True, "")
+        fake.add_repo("app", files=(CO_FILE,))
+        assert rr.ensure_files("app", "main", "co", "dep") == (True, "")
         assert fake.writes == []
 
-    def test_failed_caller_write_skips_dependabot(self, rr, fake, monkeypatch):
+    def test_failed_codeowners_write_skips_dependabot(self, rr, fake, monkeypatch):
         wire(rr, fake, monkeypatch)
-        fake.add_repo("app", files=(CO_FILE,))
-        fake.fail("PUT", CALLER, "HTTP 403: Resource not accessible by integration")
-        co, caller, note = rr.ensure_files("app", "main", "co", "caller", "dep")
-        assert (co, caller) == (True, False)
+        fake.add_repo("app")
+        fake.fail("PUT", CO_FILE, "HTTP 403: Resource not accessible by integration")
+        co, note = rr.ensure_files("app", "main", "co", "dep")
+        assert co is False and note.startswith("CODEOWNERS:needs App")
         assert DEPCFG not in fake.files["app"]
 
     def test_onboarding_in_main_writes_dependabot(self, rr, fake, monkeypatch,
@@ -567,27 +568,26 @@ class TestDeadlockOrdering:
         assert DEPCFG in fake.files["app"]
         assert "Dependabot config" not in rows["app"][1]
 
-    def test_caller_without_dependabot_is_noted(self, rr, fake, monkeypatch,
-                                                capsys):
+    def test_repo_without_dependabot_is_noted(self, rr, fake, monkeypatch,
+                                              capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "app", files=(CO_FILE, CALLER, DEPBOT))
+        in_sync_repo(rr, fake, "app", files=(CO_FILE, DEPBOT))
         code, rows, _ = run_main(rr, capsys)
-        assert rows["app"] == ("REVIEW", "no Dependabot config (auto-approve pin never bumped)")
+        assert rows["app"] == ("REVIEW", "no Dependabot config (action pins never bumped)")
         assert fake.writes == []
 
-    def test_excluded_repo_not_nagged_about_dependabot(self, load, fake,
-                                                       monkeypatch, capsys):
-        mod = load(NO_AUTO_APPROVE="invoicer")
+    def test_floor_only_repo_not_nagged_about_dependabot(self, load, fake,
+                                                         monkeypatch, capsys):
+        mod = load(FLOOR_ONLY="invoicer")
         wire(mod, fake, monkeypatch)
-        fake.add_repo("invoicer", files=(DEPBOT,))
+        fake.add_repo("invoicer", files=(CO_FILE, DEPBOT))
         code, rows, _ = run_main(mod, capsys)
-        assert "Dependabot config" not in rows["invoicer"][1]
+        assert rows["invoicer"] == ("FLOOR", "held at floor (FLOOR_ONLY)")
 
     def test_ensure_files_on_self_never_writes(self, rr, fake, monkeypatch):
         wire(rr, fake, monkeypatch)
         fake.add_repo(".github")
-        assert rr.ensure_files(".github", "main", "co", "caller") == \
-            (False, True, "self")
+        assert rr.ensure_files(".github", "main", "co", "dep") == (False, "self")
         assert fake.writes == []
 
 
@@ -612,16 +612,15 @@ class TestDryRun:
         fake.add_repo("fresh", auto_merge=False)
         in_sync_repo(mod, fake, "drifted")
         fake.ruleset_by_name("drifted", "org-baseline")["enforcement"] = "disabled"
-        in_sync_repo(mod, fake, "lost-caller", files=(CO_FILE, DEPBOT))
+        in_sync_repo(mod, fake, "lost-codeowners", files=(DEPBOT, DEPCFG))
         fake.add_repo("keys", rulesets=[mod.codeowner_payload(TEAM_ID, "keys")])
         code, rows, out = run_main(mod, capsys)
         assert code == 0
         assert [c for c in fake.calls if c.method in WRITE_METHODS] == []
         assert "DRY-RUN (no changes)" in out
-        assert rows["fresh"] == ("FLOOR", "would add CODEOWNERS; would add "
-                                 "caller; no Dependabot auto-merge caller; "
-                                 "would enable auto-merge")
-        assert rows["lost-caller"] == ("FLOOR", "would add caller")
+        assert rows["fresh"] == ("FLOOR", "would add CODEOWNERS; no Dependabot "
+                                 "auto-merge caller; would enable auto-merge")
+        assert rows["lost-codeowners"] == ("FLOOR", "would add CODEOWNERS")
 
     def test_dry_run_choke_points(self, load, fake, monkeypatch):
         mod = load(dry_run=True)
@@ -631,8 +630,8 @@ class TestDryRun:
         assert mod.put_ruleset("app", {"id": 1}, {"name": "x"}) is None
         assert mod.delete_ruleset("app", {"id": 1}) is None
         assert mod.ensure_repo_settings("app") == "would enable auto-merge"
-        assert mod.ensure_files("app", "main", "co", "caller") == \
-            (False, False, "would add CODEOWNERS; would add caller")
+        assert mod.ensure_files("app", "main", "co", "dep") == \
+            (False, "would add CODEOWNERS; would add Dependabot config")
         assert [c for c in fake.calls if c.method in WRITE_METHODS] == []
 
 
@@ -754,7 +753,7 @@ class TestFindings:
     def test_step1_delete_failure_is_reported(self, rr, fake, monkeypatch,
                                               capsys):
         wire(rr, fake, monkeypatch)
-        in_sync_repo(rr, fake, "app", files=(CO_FILE, DEPBOT))
+        in_sync_repo(rr, fake, "app", files=(DEPBOT, DEPCFG))
         fake.fail("DELETE", "/rulesets/", "Resource not accessible by integration")
         code, rows, _ = run_main(rr, capsys)
         assert fake.ruleset_by_name("app", "org-codeowner-review") is not None
