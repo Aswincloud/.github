@@ -37,9 +37,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Mint a short-lived board token (aswincloud-boards App)
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23liEC27bVwPXl6uc7 # aswincloud-boards (App ID 6376407); client IDs are public
+          private-key: ${{ secrets.BOARDS_APP_PRIVATE_KEY }}
+          owner: Aswincloud
+          # Only what this sync uses, not everything the App is granted.
+          permission-organization-projects: write
+          permission-vulnerability-alerts: read
+          permission-security-events: read
+          permission-secret-scanning-alerts: read
       - name: Sync security triage board
         env:
-          # PAT needs: project + repo + security_events (read org alerts,
-          # write org Projects v2). The default GITHUB_TOKEN cannot do this.
-          GH_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
+          # Short-lived token from the aswincloud-boards App, limited to org
+          # Projects write and security alerts read. Replaces the Projects PAT.
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 scripts/sync_security_triage.py
