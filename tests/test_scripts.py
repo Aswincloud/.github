@@ -24,7 +24,8 @@ def ur(monkeypatch):
 def _repo(name, **kw):
     base = {"name": name, "html_url": f"https://example.test/{name}",
             "fork": False, "description": None, "language": None,
-            "stargazers_count": 0, "pushed_at": None, "archived": False}
+            "stargazers_count": 0, "pushed_at": None, "archived": False,
+            "homepage": None}
     base.update(kw)
     return base
 
@@ -36,20 +37,41 @@ class TestUpdateReadme:
         assert [r["name"] for r in ur.sort_repos(repos)] == [
             "ttperf", "portfolio", "Alpha", "beta", "zeta"]
 
-    def test_build_table_fallbacks(self, ur):
-        table = ur.build_table([
-            _repo("3d_printing"),                       # custom description
-            _repo("x", description="  real  ", language="Go",
-                  stargazers_count=3, pushed_at="2026-01-02T03:04:05Z",
-                  archived=True),
-            _repo("y"),
+    def test_build_table_rows_and_fallbacks(self, ur):
+        block = ur.build_table([
+            _repo("3d_printing"),                                  # custom description
+            _repo("ttperf", description="  a | b  ", language="Go",
+                  stargazers_count=3, homepage="https://ttperf.example/"),
+            _repo("chat", homepage="https://aswincloud.com"),      # generic: no live link
+            _repo("shiptrack", homepage="http://insecure.example"),  # not https: no link
         ])
-        lines = table.splitlines()
-        assert lines[0].startswith("| Repository |")
-        assert "3D print portfolio" in lines[2]
-        assert lines[3] == ("| [x](https://example.test/x) *(archived)* | real"
-                            " | Go | 3 | 2026-01-02 |")
-        assert lines[4] == "| [y](https://example.test/y) | – | – | 0 | – |"
+        lines = block.splitlines()
+        assert lines[0].startswith("**4 public projects** across 2 areas · ⭐ 3 stars")
+        assert ("| [**ttperf**](https://example.test/ttperf) · [🌐 live](https://ttperf.example)"
+                " | a \\| b | Go | ⭐ 3 |") in lines
+        assert "| [**chat**](https://example.test/chat) | – | – |  |" in lines
+        assert "| [**shiptrack**](https://example.test/shiptrack) | – | – |  |" in lines
+        assert any("3D print portfolio" in l for l in lines)
+
+    def test_build_table_groups_archived_and_uncategorized(self, ur):
+        block = ur.build_table([
+            _repo("brand-new-repo"),                 # in no category
+            _repo("ttperf"),
+            _repo("old-thing", archived=True),
+            _repo("whatsapp_bot"),
+        ])
+        heads = [l for l in block.splitlines() if l.startswith("### ")]
+        # Category order from CATEGORIES, uncategorized last.
+        assert heads == ["### ⚡ Tenstorrent performance tooling",
+                         "### 🤖 Bots & assistants", f"### {ur.OTHER_TITLE}"]
+        assert block.splitlines()[0].startswith("**3 public projects** across 3 areas")
+        before, archived = block.split("<details><summary>🗄️ Archived (1)</summary>")
+        assert "old-thing" not in before and "old-thing" in archived
+        assert archived.rstrip().endswith("</details>")
+        assert "brand-new-repo" in before.split(f"### {ur.OTHER_TITLE}")[1]
+
+    def test_build_table_no_archived_section_when_none(self, ur):
+        assert "<details>" not in ur.build_table([_repo("ttperf")])
 
     def test_replace_between_markers_only(self, ur):
         doc = f"head\n{ur.MARKER_START}\nold\nstuff\n{ur.MARKER_END}\ntail\n"
