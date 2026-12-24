@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """
-Auto-updates the repository table in README files by fetching all public repos
-from the GitHub API. Descriptions from the API take priority; CUSTOM_DESCRIPTIONS
-below are used as fallback for repos with no GitHub description.
+Auto-updates the project list in README files by fetching all public repos
+from the GitHub API. Repos are grouped by CATEGORIES (anything not listed lands
+in "More projects", so a new repo is never dropped), archived repos fold into a
+collapsed section, and a repo's GitHub "homepage" becomes a live-site link.
+Descriptions from the API take priority; CUSTOM_DESCRIPTIONS below are used as
+fallback for repos with no GitHub description.
 
 Usage:
     GITHUB_TOKEN=<token> python3 scripts/update_readme.py
@@ -30,6 +33,26 @@ PINNED_ORDER = [
     "3d_printing",
     "AiBuddy",
 ]
+
+# Sections, in display order. A repo in none of them goes to OTHER_TITLE.
+CATEGORIES = [
+    ("⚡ Tenstorrent performance tooling",
+     ["ttperf", "ttnn-performance-dashboard", "ttnn-ops-coverage", "ttnn-web-calculator"]),
+    ("☁️ Products on Cloudflare",
+     ["shiptrack", "flaredesk", "3d_printing", "invoicer", "status-page", "chat"]),
+    ("🛡️ Security & identity",
+     ["token-broker", "pr-sentinel", "gh-org-guard", "auth", "keys"]),
+    ("🛠️ Developer tools",
+     ["pr-review-checker", "ghadiff"]),
+    ("🤖 Bots & assistants",
+     ["whatsapp_bot", "AiBuddy", "ig-voice-reply", "tg-torrent", "word-game-bot"]),
+    ("🧰 Personal & shop tools",
+     ["portfolio", "resume", "blog", "awb"]),
+]
+OTHER_TITLE = "🧪 More projects"
+
+# A homepage pointing at the org's root site isn't a project's own live site.
+GENERIC_HOMEPAGES = {"https://aswincloud.com", "https://www.aswincloud.com"}
 
 # Fallback descriptions when GitHub API returns none.
 CUSTOM_DESCRIPTIONS = {
@@ -92,26 +115,56 @@ def sort_repos(repos):
     return pinned + rest
 
 
+def _cell(text):
+    """Make text safe inside a Markdown table cell."""
+    return text.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def _row(repo):
+    name = repo["name"]
+    url = repo["html_url"]
+    desc = _cell((repo.get("description") or "").strip()) or CUSTOM_DESCRIPTIONS.get(name, "–")
+    lang = repo.get("language") or "–"
+    stars = repo.get("stargazers_count", 0)
+    home = (repo.get("homepage") or "").strip().rstrip("/")
+    name_cell = f"[**{name}**]({url})"
+    if home.startswith("https://") and home not in GENERIC_HOMEPAGES:
+        name_cell += f" · [🌐 live]({home})"
+    return f"| {name_cell} | {desc} | {lang} | {f'⭐ {stars}' if stars else ''} |"
+
+
+def _table(repos):
+    head = ["| Project | What it does | Stack | Stars |", "|---|---|---|:-:|"]
+    return "\n".join(head + [_row(r) for r in repos])
+
+
 def build_table(repos):
-    """Build the Markdown table string for the given repos."""
-    rows = [
-        "| Repository | Description | Language | ⭐ | Updated |",
-        "|------------|-------------|----------|:--:|:-------:|",
-    ]
-    for repo in repos:
-        name = repo["name"]
-        url = repo["html_url"]
-        api_desc = (repo.get("description") or "").strip()
-        desc = api_desc or CUSTOM_DESCRIPTIONS.get(name, "–")
-        lang = repo.get("language") or "–"
-        archived = repo.get("archived", False)
-        stars = repo.get("stargazers_count", 0)
-        updated = (repo.get("pushed_at") or "")[:10] or "–"
+    """Build the generated Markdown block: a summary line, one table per
+    category (repos keep their sort order within it), then archived repos in a
+    collapsed section."""
+    live = [r for r in repos if not r.get("archived", False)]
+    archived = [r for r in repos if r.get("archived", False)]
+    placed = set()
+    sections = []
+    for title, names in CATEGORIES:
+        members = [r for r in live if r["name"] in names]
+        if members:
+            sections.append((title, members))
+            placed.update(r["name"] for r in members)
+    others = [r for r in live if r["name"] not in placed]
+    if others:
+        sections.append((OTHER_TITLE, others))
 
-        name_cell = f"[{name}]({url}) *(archived)*" if archived else f"[{name}]({url})"
-        rows.append(f"| {name_cell} | {desc} | {lang} | {stars} | {updated} |")
-
-    return "\n".join(rows)
+    stars = sum(r.get("stargazers_count", 0) for r in live)
+    out = [f"**{len(live)} public projects** across {len(sections)} areas · "
+           f"⭐ {stars} stars · refreshed daily by "
+           "[`update-readme`](https://github.com/Aswincloud/.github/actions/workflows/update-readme.yml)"]
+    for title, members in sections:
+        out += ["", f"### {title}", "", _table(members)]
+    if archived:
+        out += ["", f"<details><summary>🗄️ Archived ({len(archived)})</summary>", "",
+                _table(archived), "", "</details>"]
+    return "\n".join(out)
 
 
 def replace_between_markers(content, table):
