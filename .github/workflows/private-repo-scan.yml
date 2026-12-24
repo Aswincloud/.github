@@ -27,18 +27,31 @@ env:
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
   OSV_VERSION: 2.7.1
   OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+  # arm64 builds, for the self-hosted Oracle pool (same releases, official checksum files).
+  GITLEAKS_SHA256_ARM64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+  OSV_SHA256_ARM64: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
   ZIZMOR_IMAGE: ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 # 1.33.1
   SEMGREP_IMAGE: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 # 1.187.0
+  # Self-hosted runners have no Docker daemon: the same versions from PyPI.
+  # zizmor has no dependencies, so its wheels are hash-pinned; semgrep (29
+  # deps) is pinned by version, binary wheels only.
+  ZIZMOR_VERSION: 1.33.1
+  ZIZMOR_WHEEL_SHA256_X64: 49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151
+  ZIZMOR_WHEEL_SHA256_ARM64: 0927b0f2f86d67a98444ae7fe2529963e29ffc3acff73e588f479f33361c926c
+  SEMGREP_VERSION: 1.187.0
 
 jobs:
   scan:
     name: security-scan
-    runs-on: ubuntu-latest
+    # GitHub-hosted, or the self-hosted pool when the org switch says so
+    # (PRIVATE_RUNS_ON is visible to private repos only; it's the caller's).
+    runs-on: ${{ fromJSON(vars.PRIVATE_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - name: Harden the runner
+        if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
@@ -53,11 +66,16 @@ jobs:
         run: |
           set -euo pipefail
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$bin"
-          curl -sSfL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  gl.tgz" | sha256sum -c -
+          case "$(uname -m)" in
+            x86_64)  gl_arch=x64;   gl_sha=$GITLEAKS_SHA256;       osv_arch=amd64; osv_sha=$OSV_SHA256 ;;
+            aarch64) gl_arch=arm64; gl_sha=$GITLEAKS_SHA256_ARM64; osv_arch=arm64; osv_sha=$OSV_SHA256_ARM64 ;;
+            *) echo "::error::unsupported runner architecture $(uname -m)"; exit 1 ;;
+          esac
+          curl -sSfL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz"
+          echo "${gl_sha}  gl.tgz" | sha256sum -c -
           tar -xzf gl.tgz gitleaks && rm gl.tgz
-          curl -sSfL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
-          echo "${OSV_SHA256}  osv-scanner" | sha256sum -c -
+          curl -sSfL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_${osv_arch}"
+          echo "${osv_sha}  osv-scanner" | sha256sum -c -
           chmod +x osv-scanner
           echo "$bin" >> "$GITHUB_PATH"
 
@@ -88,12 +106,29 @@ jobs:
           [ "$rc" -le 1 ] || { echo "::error::gitleaks failed to run (exit $rc)"; echo "failed=true" >> "$GITHUB_OUTPUT"; exit 0; }
           [ "$n" = 0 ] || { echo "::error::gitleaks found $n secret(s); see the job summary"; echo "failed=true" >> "$GITHUB_OUTPUT"; }
 
+      - name: Install zizmor and Semgrep natively (self-hosted, no Docker)
+        if: runner.environment != 'github-hosted'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) zsha=$ZIZMOR_WHEEL_SHA256_X64 ;; aarch64) zsha=$ZIZMOR_WHEEL_SHA256_ARM64 ;;
+            *) echo "::error::unsupported runner architecture $(uname -m)"; exit 1 ;;
+          esac
+          python3 -m venv "$RUNNER_TEMP/scan-venv"
+          pip="$RUNNER_TEMP/scan-venv/bin/pip"
+          printf 'zizmor==%s --hash=sha256:%s\n' "$ZIZMOR_VERSION" "$zsha" > "$RUNNER_TEMP/zizmor-req.txt"
+          "$pip" install -q --disable-pip-version-check --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/zizmor-req.txt"
+          "$pip" install -q --disable-pip-version-check --only-binary=:all: "semgrep==${SEMGREP_VERSION}"
+          echo "$RUNNER_TEMP/scan-venv/bin" >> "$GITHUB_PATH"
+          echo "SCAN_NATIVE=1" >> "$GITHUB_ENV"
+
       - name: zizmor (workflow security)
         id: zizmor
         run: |
           set +e -uo pipefail  # runner shell is "bash -e"; tools exit non-zero on findings
           if [ ! -d .github/workflows ]; then echo "### ⚙️ zizmor: no workflows" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          docker run --rm -v "$PWD:/src:ro" -w /src "$ZIZMOR_IMAGE" --offline --format json .github/workflows \
+          if [ "${SCAN_NATIVE:-}" = 1 ]; then zizmor_cmd=(zizmor); else zizmor_cmd=(docker run --rm -v "$PWD:/src:ro" -w /src "$ZIZMOR_IMAGE"); fi
+          "${zizmor_cmd[@]}" --offline --format json .github/workflows \
             > "$RUNNER_TEMP/zizmor.json" 2> "$RUNNER_TEMP/zizmor.err"
           if ! jq -e 'type == "array"' "$RUNNER_TEMP/zizmor.json" > /dev/null 2>&1; then
             echo "::error::zizmor failed to run: $(head -c 300 "$RUNNER_TEMP/zizmor.err")"; echo "failed=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -117,9 +152,13 @@ jobs:
           set +e -uo pipefail  # runner shell is "bash -e"; tools exit non-zero on findings
           # The container runs as another uid: let its git trust /src, or
           # --baseline-commit fails and silently reports nothing new.
-          run_semgrep() { docker run --rm -v "$PWD:/src" -w /src -e SEMGREP_SEND_METRICS=off \
-            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-            "$SEMGREP_IMAGE" semgrep scan --config p/default --metrics=off --json --quiet "$@"; }
+          if [ "${SCAN_NATIVE:-}" = 1 ]; then
+            run_semgrep() { SEMGREP_SEND_METRICS=off semgrep scan --config p/default --metrics=off --json --quiet "$@"; }
+          else
+            run_semgrep() { docker run --rm -v "$PWD:/src" -w /src -e SEMGREP_SEND_METRICS=off \
+              -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+              "$SEMGREP_IMAGE" semgrep scan --config p/default --metrics=off --json --quiet "$@"; }
+          fi
           run_semgrep > "$RUNNER_TEMP/semgrep.json" 2> "$RUNNER_TEMP/semgrep.err"
           if ! jq -e '.results' "$RUNNER_TEMP/semgrep.json" > /dev/null 2>&1; then
             echo "::warning::Semgrep failed to run: $(head -c 300 "$RUNNER_TEMP/semgrep.err")"; exit 0
