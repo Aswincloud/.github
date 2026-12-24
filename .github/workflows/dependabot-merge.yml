@@ -34,7 +34,9 @@ permissions: {}
 
 jobs:
   merge:
-    runs-on: ubuntu-latest
+    # Public callers can't see PRIVATE_RUNS_ON (private visibility), so they
+    # always run GitHub-hosted; private callers follow the org switch.
+    runs-on: ${{ fromJSON(vars.PRIVATE_RUNS_ON || '"ubuntu-latest"') }}
     if: >-
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -50,6 +52,7 @@ jobs:
       id-token: write # OIDC for token-broker
     steps:
       - name: Harden the runner
+        if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # TODO: block once runs show the OIDC host
