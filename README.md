@@ -105,11 +105,11 @@ Defined once here, called from each repository through a thin caller.
 
 | Workflow | Called as | What it does |
 |---|---|---|
-| [`auto-approve.yml`](.github/workflows/auto-approve.yml) | pinned to a release tag (`v1.0.0`) | Approves PRs from members of `@Aswincloud/admins` so a solo owner is never deadlocked by required reviews. It only approves; it never merges. |
+| [`auto-approve.yml`](.github/workflows/auto-approve.yml) | pinned to the `v1.0.0` release commit (full SHA, tag in a comment) | Approves PRs from members of `@Aswincloud/admins` so a solo owner is never deadlocked by required reviews. It only approves; it never merges. |
 | [`dependabot-merge.yml`](.github/workflows/dependabot-merge.yml) | `@main` (the token broker trusts only `main`) | Merges Dependabot's patch and minor updates once every check, including Socket.dev, has passed. Majors wait for a human. |
 | [`private-repo-scan.yml`](.github/workflows/private-repo-scan.yml) | pinned to a commit | gitleaks, zizmor, Semgrep and OSV-Scanner for private repos, on GitHub-hosted runners or the org's self-hosted pool |
 
-New releases of `auto-approve.yml` are tagged `vX.Y.Z` on `main` (only admins can create `v*` tags), and Dependabot opens the bump PRs in every caller.
+A new release of `auto-approve.yml` is a `vX.Y.Z` tag on `main` (only admins can create `v*` tags). Callers pin that tag's commit SHA, and Dependabot opens the bump PRs in every caller.
 
 ## 🤖 Org automation
 
@@ -124,7 +124,7 @@ New releases of `auto-approve.yml` are tagged `vX.Y.Z` on `main` (only admins ca
 
 ## 🔐 How the org is secured
 
-- **One baseline everywhere:** every public repo requires PRs, resolved conversations, the merge queue and a passing Socket.dev check, plus code-owner review. The reconciler reapplies this weekly, so it can't drift.
+- **One baseline on every active public repo:** no force-pushes or branch deletion, PRs with resolved conversations, the merge queue and a passing Socket.dev check. Repos with an auto-approver and CODEOWNERS also require code-owner review; `keys`, `gh-org-guard`, `invoicer` and `flaredesk` are deliberately kept at the baseline only. The reconciler reapplies all of this weekly, so it can't drift. Private repos (rulesets need a paid plan) and archived, fork or template repos are outside it.
 - **Locked-down Actions:** every action must be pinned to a full commit SHA (org policy), the default `GITHUB_TOKEN` is read-only, and outside contributors' fork PRs wait for approval before any workflow runs.
 - **Few long-lived keys:** [token-broker](https://github.com/Aswincloud/token-broker) mints short-lived, narrowly scoped App tokens over OIDC, only for the workflows its policy names.
 - **Watched in real time:** [pr-sentinel](https://github.com/Aswincloud/pr-sentinel) inspects every push, PR and org event and alerts on attack patterns.
