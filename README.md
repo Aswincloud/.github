@@ -73,7 +73,7 @@
 |---|---|---|:-:|
 | [**portfolio**](https://github.com/Aswincloud/portfolio) | Professional portfolio website built with React, Vite, and Tailwind CSS | JavaScript | ⭐ 1 |
 | [**awb**](https://github.com/Aswincloud/awb) | Pack Check scanner + Amazon/Flipkart label PDF to 4x6 thermal converter | Python |  |
-| [**blog**](https://github.com/Aswincloud/blog) | blog.aswincloud.com - homelab & home automation | CSS |  |
+| [**blog**](https://github.com/Aswincloud/blog) | blog.aswincloud.com - homelab & home automation | JavaScript |  |
 | [**resume**](https://github.com/Aswincloud/resume) · [🌐 live](https://resume.aswincloud.com) | Aswin — Software Engineer. Resume built from HTML/CSS, auto-rendered to PDF. | HTML |  |
 
 <details><summary>🗄️ Archived (2)</summary>
