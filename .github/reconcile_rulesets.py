@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reconcile org standards across PUBLIC, ACTIVE repos: baseline ruleset + the
-CODEOWNERS and auto-approve caller files.
+CODEOWNERS file.
 
 Two rulesets, deliberately split:
   org-baseline          — block force-push + deletion, require a PR + thread
@@ -26,19 +26,22 @@ rules must live ONLY in the bypassable ruleset.
 Two tiers, as before:
   FLOOR       — org-baseline only. Safe on any repo; can't deadlock an owner.
   REVIEW      — FLOOR plus org-codeowner-review. Only applied once the repo has
-                a working auto-approve caller + CODEOWNERS.
+                a CODEOWNERS file.
 
-Deadlock-safe ordering per repo:
-  1. Ensure files (CODEOWNERS + caller). Writing needs the branch to accept a
-     commit, so if a repo is already at REVIEW but missing the caller, drop it
-     to FLOOR first, write, then raise.
-  2. Only apply REVIEW once BOTH files are confirmed present.
-A repo that can't get files (e.g. write perms missing) stays at FLOOR — never
-REVIEW — so it is always mergeable by its owner.
+REVIEW can't deadlock an owner either: the bypass team is exempt, so its members
+merge anyone's PR without an approval (the exemption follows who merges, not who
+wrote the PR). There used to be an auto-approve workflow for this; it needed a
+non-expiring PAT and was made redundant by the exemption (retired 2026-12-24).
 
-Writing files needs the token to hold contents:write + workflows:write. Without
-them the file step reports 'needs App contents/workflows:write' and the repo is
-held at FLOOR (not deadlocked).
+Ordering per repo:
+  1. Ensure CODEOWNERS. Writing needs the branch to accept a commit, so if a
+     repo is already at REVIEW but missing the file, drop it to FLOOR first,
+     write, then raise.
+  2. Only apply REVIEW once the file is confirmed present.
+A repo that can't get the file (e.g. write perms missing) stays at FLOOR.
+
+Writing files needs the token to hold contents:write. Without it the file step
+reports 'needs App contents/workflows:write' and the repo is held at FLOOR.
 
 DRY_RUN=true (default) changes nothing.
 """
@@ -67,13 +70,13 @@ README_APP_ID = int(os.environ.get("README_APP_ID", "1597322"))
 # is down, org admins' break-glass bypass on org-baseline still merges.
 SOCKET_APP_ID = int(os.environ.get("SOCKET_APP_ID", "156372"))
 SOCKET_CHECK = "Socket Security: Pull Request Alerts"
-# Repos that must NOT get the auto-approve caller, CODEOWNERS or auto-merge
-# (decided 2026-12-11): keys serves the SSH keys new machines trust and
-# gh-org-guard is org security tooling, so a PR there needs a real second look;
-# invoicer and flaredesk are kept as-is by choice. They still get org-baseline
-# (merge queue, no force-push/delete, required Socket check), held at FLOOR.
-NO_AUTO_APPROVE = set(filter(None, os.environ.get(
-    "NO_AUTO_APPROVE", "keys,gh-org-guard,invoicer,flaredesk").split(",")))
+# Repos held at FLOOR: no CODEOWNERS written, no code-owner review rule, repo
+# settings left alone (decided 2026-12-11). keys serves the SSH keys new machines
+# trust and gh-org-guard is org security tooling; invoicer and flaredesk are kept
+# as-is by choice. They still get org-baseline (merge queue, no force-push or
+# delete, required Socket check).
+FLOOR_ONLY = set(filter(None, os.environ.get(
+    "FLOOR_ONLY", "keys,gh-org-guard,invoicer,flaredesk").split(",")))
 # aswincloud-merger GitHub App: merges Dependabot patch/minor PRs (reusable
 # dependabot-merge.yml, tokens via token-broker). The ONLY App exempt from
 # org-codeowner-review, so the merge queue accepts its merges without a review.
@@ -85,11 +88,9 @@ DEPBOT_CALLER_PATH = ".github/workflows/dependabot-automerge.yml"
 NO_DEPBOT_MERGE = {".github", "token-broker", "keys", "gh-org-guard"}
 
 CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
-CALLER_PATH = ".github/workflows/auto-approve.yml"
 TMPL_CODEOWNERS = ".github/templates/CODEOWNERS.tmpl"
-TMPL_CALLER = ".github/templates/auto-approve-caller.yml.tmpl"
-# The caller pins auto-approve.yml to a release commit, so a repo needs
-# Dependabot github-actions updates to ever receive a new release.
+# Actions are pinned to commit SHAs (org policy), so a repo needs Dependabot
+# github-actions updates or its pins never move.
 DEPENDABOT_PATHS = [".github/dependabot.yml", ".github/dependabot.yaml"]
 TMPL_DEPENDABOT = ".github/templates/dependabot.yml.tmpl"
 
@@ -374,45 +375,30 @@ def ensure_repo_settings(repo):
     return "auto-merge on" if w.returncode == 0 else "auto-merge FAILED"
 
 
-def ensure_files(repo, branch, tmpl_co, tmpl_caller, tmpl_dependabot=None):
-    """Return (co_ok, caller_ok, note). Writes missing files to the default branch.
+def ensure_files(repo, branch, tmpl_co, tmpl_dependabot=None):
+    """Return (co_ok, note). Writes a missing CODEOWNERS to the default branch.
 
-    When this run writes the caller, also write a Dependabot config if the repo
-    has none: the caller is pinned to a release, and without github-actions
-    updates it would never be bumped. Existing configs are never touched."""
+    When this run writes CODEOWNERS (onboarding a repo), also write a Dependabot
+    config if the repo has none, so its action pins get bumped. Existing files
+    are never touched."""
     co_ok = any(has_file(repo, p, branch) for p in CODEOWNERS_PATHS)
-    caller_ok = has_file(repo, CALLER_PATH, branch)
     if repo == SELF:
-        # .github hosts the reusable definition at CALLER_PATH; its caller is a
-        # different filename. Treat its own files as managed elsewhere.
-        return co_ok, True, "self"
-    notes = []
-    if not co_ok and tmpl_co is not None:
-        if not DRY_RUN:
-            n = put_file(repo, ".github/CODEOWNERS", tmpl_co, branch, "chore: add CODEOWNERS (reconciler)")
-            if n:
-                notes.append(f"CODEOWNERS:{n}")
-            else:
-                co_ok = True
-        else:
-            notes.append("would add CODEOWNERS")
-    if not caller_ok and tmpl_caller is not None:
-        if not DRY_RUN:
-            n = put_file(repo, CALLER_PATH, tmpl_caller, branch, "ci: add auto-approve caller (reconciler)")
-            if n:
-                notes.append(f"caller:{n}")
-            else:
-                caller_ok = True
-                if tmpl_dependabot is not None and not has_dependabot(repo, branch):
-                    n = put_file(repo, DEPENDABOT_PATHS[0], tmpl_dependabot, branch,
-                                 "ci: add Dependabot github-actions updates (reconciler)")
-                    if n:
-                        notes.append(f"dependabot:{n}")
-        else:
-            notes.append("would add caller")
-            if tmpl_dependabot is not None and not has_dependabot(repo, branch):
-                notes.append("would add Dependabot config")
-    return co_ok, caller_ok, "; ".join(notes)
+        return co_ok, "self"  # manages its own files
+    if co_ok or tmpl_co is None:
+        return co_ok, ""
+    want_dependabot = tmpl_dependabot is not None and not has_dependabot(repo, branch)
+    if DRY_RUN:
+        return False, "would add CODEOWNERS" + (
+            "; would add Dependabot config" if want_dependabot else "")
+    n = put_file(repo, ".github/CODEOWNERS", tmpl_co, branch, "chore: add CODEOWNERS (reconciler)")
+    if n:
+        return False, f"CODEOWNERS:{n}"
+    if want_dependabot:
+        n = put_file(repo, DEPENDABOT_PATHS[0], tmpl_dependabot, branch,
+                     "ci: add Dependabot github-actions updates (reconciler)")
+        if n:
+            return True, f"dependabot:{n}"
+    return True, ""
 
 
 def main():
@@ -432,7 +418,6 @@ def main():
     print(f"bypass team: @{ORG}/{BYPASS_TEAM} (id={team})", file=sys.stderr)
 
     tmpl_co = read_template(TMPL_CODEOWNERS)
-    tmpl_caller = read_template(TMPL_CALLER)
     tmpl_dependabot = read_template(TMPL_DEPENDABOT)
 
     want_base = norm(baseline_rules(), MANAGED_BASELINE,
@@ -450,7 +435,7 @@ def main():
             rows.append((name, "skip", why))
             continue
         branch = repo["default_branch"]
-        excluded = name in NO_AUTO_APPROVE
+        excluded = name in FLOOR_ONLY
         # enable allow_auto_merge (idempotent); left alone on excluded repos
         set_note = "" if excluded else ensure_repo_settings(name)
 
@@ -465,16 +450,15 @@ def main():
             rows.append((name, "error", err[:50]))
             continue
 
-        # Step 1: ensure files. The approval gate lives in CODEOWNER_RS, so that
-        # is the ruleset that can block a direct write — drop it first if a file
-        # is missing, then re-add below once both files are present.
+        # Step 1: ensure CODEOWNERS. The approval gate lives in CODEOWNER_RS, so
+        # that is the ruleset that can block a direct write — drop it first if
+        # the file is missing, then re-add below once it is present.
         co_ok = any(has_file(name, p, branch) for p in CODEOWNERS_PATHS)
-        caller_ok = has_file(name, CALLER_PATH, branch)
-        if (not co_ok or not caller_ok) and cors is not None and not DRY_RUN:
+        if not co_ok and cors is not None and not DRY_RUN:
             problem = delete_ruleset(name, cors)
             if problem:
-                # The review gate is still up and a file is missing: exactly the
-                # deadlock-prone state this ordering exists to avoid. Report it
+                # The review gate is still up and the file is missing: the state
+                # this ordering exists to avoid. Report it
                 # (non-zero exit) instead of carrying on as if it were gone.
                 c["blocked"] += 1
                 rows.append((name, "BLOCKED", f"can't drop {CODEOWNER_RS}: {problem}"[:70]))
@@ -482,23 +466,20 @@ def main():
             cors = None
 
         if excluded:
-            # No files written: without the caller this repo stays at FLOOR.
-            caller_ok, fnote = False, "excluded from auto-approve (NO_AUTO_APPROVE)"
+            fnote = "held at floor (FLOOR_ONLY)"
         else:
-            co_ok, caller_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_caller,
-                                                   tmpl_dependabot)
+            co_ok, fnote = ensure_files(name, branch, tmpl_co, tmpl_dependabot)
         if name not in NO_DEPBOT_MERGE and not has_file(name, DEPBOT_CALLER_PATH, branch):
             fnote = f"{fnote}; no Dependabot auto-merge caller".strip("; ")
-        if caller_ok and name != SELF and not has_dependabot(name, branch):
-            # Existing repo with a pinned caller but nothing to bump it: report,
-            # don't write (its review gate is up; fix it with a PR).
-            fnote = f"{fnote}; no Dependabot config (auto-approve pin never bumped)".strip("; ")
+        if co_ok and not excluded and name != SELF and not has_dependabot(name, branch):
+            # Existing repo with nothing to bump its action pins: report, don't
+            # write (its review gate is up; fix it with a PR).
+            fnote = f"{fnote}; no Dependabot config (action pins never bumped)".strip("; ")
         if set_note:  # surface an auto-merge settings change in the report note
             fnote = f"{fnote}; {set_note}".strip("; ") if fnote else set_note
 
-        # Step 2: baseline always; codeowner ruleset only once the auto-approver
-        # exists (otherwise a non-bypass member's PR could never be approved).
-        target_review = caller_ok and co_ok
+        # Step 2: baseline always; codeowner ruleset only with a CODEOWNERS file.
+        target_review = co_ok and not excluded
         want_base = norm(baseline_rules(), MANAGED_BASELINE,
                          baseline_payload(name)["bypass_actors"])
         was_base = base is not None and \
@@ -524,7 +505,7 @@ def main():
             rows.append((name, "BLOCKED", problem))
         elif not target_review:
             c["floor"] += 1
-            rows.append((name, "FLOOR", fnote or "no auto-approver yet -> floor only"))
+            rows.append((name, "FLOOR", fnote or "no CODEOWNERS -> floor only"))
         elif was_base and was_co and fnote in ("", "self"):
             c["in_sync"] += 1
             rows.append((name, "in-sync", ""))
