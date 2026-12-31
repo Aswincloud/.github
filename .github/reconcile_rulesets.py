@@ -6,8 +6,8 @@ Two rulesets, deliberately split:
   org-baseline          — block force-push + deletion, require a PR + thread
                           resolution, the MERGE QUEUE, and an automatic
                           Copilot review on new PRs (advisory). 0 approvals, no
-                          code-owner gate. Org admins keep a break-glass bypass
-                          so a bad required check can't brick a repo.
+                          code-owner gate. Nobody bypasses it, org admins
+                          included. Emergency exit: see baseline_payload().
   org-codeowner-review  — 1 approval + code-owner review. Bypassable by
                           @ORG/<BYPASS_TEAM> with bypass_mode "exempt", so the
                           rule is NOT APPLICABLE to them: their PRs read CLEAN
@@ -64,7 +64,7 @@ README_APP_ID = int(os.environ.get("README_APP_ID", "1597322"))
 # or workflow can satisfy it by posting a check with the same name. Verified to
 # report on every PR (dependency changes or not) and on merge-queue
 # (gh-readonly-queue/*) commits, so it can't strand PRs or the queue. If Socket
-# is down, org admins' break-glass bypass on org-baseline still merges.
+# is down, use the emergency exit described in baseline_payload().
 SOCKET_APP_ID = int(os.environ.get("SOCKET_APP_ID", "156372"))
 SOCKET_CHECK = "Socket Security: Pull Request Alerts"
 # The merge gate (Aswincloud/pr-sentinel, App aswincloud-gate): rules plus a Claude
@@ -167,20 +167,19 @@ def codeowner_rules():
 
 
 def baseline_payload(repo=None):
-    # Break-glass: org admins can bypass, so a misconfigured required check or a
-    # jammed merge queue can never permanently lock a repo.
+    # No owner bypass (removed 2026-12-31): with it, a stolen owner token could
+    # skip the merge gate with one `gh pr merge --admin`, and it was in practice
+    # used for direct pushes to main, not emergencies. Owners don't need it to
+    # merge: they are "exempt" from the review gate and use the queue.
     #
-    # Kept even though the bypass team now reaches the queue cleanly via
-    # org-codeowner-review's "exempt" actor: that exemption covers the REVIEW
-    # gate only. If a required status check or the queue itself jams, this is
-    # the sole escape hatch, and removing it once already left 15 repos with no
-    # way to merge anything at all.
+    # Emergency exit, if a required check or the queue itself is broken: an owner
+    # sets this ruleset to Disabled in the repo's settings, merges, and sets it
+    # back to Active. If forgotten, the weekly run re-activates it. pr-sentinel
+    # alerts Slack when a ruleset is disabled.
     return {"name": BASELINE, "target": "branch", "enforcement": "active",
             "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-            "bypass_actors": [{"actor_id": 1, "actor_type": "OrganizationAdmin",
-                               "bypass_mode": "always"}]
-                             + ([{"actor_id": README_APP_ID, "actor_type": "Integration",
-                                  "bypass_mode": "always"}] if repo == SELF else []),
+            "bypass_actors": [{"actor_id": README_APP_ID, "actor_type": "Integration",
+                               "bypass_mode": "always"}] if repo == SELF else [],
             "rules": baseline_rules()}
 
 
@@ -201,8 +200,7 @@ def codeowner_payload(team, repo=None):
     # exempt -> CLEAN with zero approvals while require_code_owner_review stays on.
     #
     # Only the team is listed. OrganizationAdmin is deliberately absent: an
-    # "always" actor here would re-offer the force-merge path, and break-glass
-    # belongs on org-baseline (which owns the queue), not on the review gate.
+    # "always" actor here would re-offer the force-merge path.
     return {"name": CODEOWNER_RS, "target": "branch", "enforcement": "active",
             "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
             "bypass_actors": [
