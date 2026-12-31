@@ -67,6 +67,11 @@ README_APP_ID = int(os.environ.get("README_APP_ID", "1597322"))
 # is down, org admins' break-glass bypass on org-baseline still merges.
 SOCKET_APP_ID = int(os.environ.get("SOCKET_APP_ID", "156372"))
 SOCKET_CHECK = "Socket Security: Pull Request Alerts"
+# The merge gate (Aswincloud/pr-sentinel, App aswincloud-gate): rules plus a Claude
+# review of every PR into a default branch. Pinned to the App, so a workflow or a
+# stolen token can't post a passing check with the same name.
+GATE_APP_ID = int(os.environ.get("GATE_APP_ID", "6377807"))
+GATE_CHECK = "pr-sentinel"
 # Repos that must NOT get the auto-approve caller, CODEOWNERS or auto-merge
 # (decided 2026-12-11): keys serves the SSH keys new machines trust and
 # gh-org-guard is org security tooling, so a PR there needs a real second look;
@@ -130,7 +135,8 @@ def baseline_rules():
     checks = {
         "strict_required_status_checks_policy": False,
         "do_not_enforce_on_create": False,
-        "required_status_checks": [{"context": SOCKET_CHECK, "integration_id": SOCKET_APP_ID}],
+        "required_status_checks": [{"context": SOCKET_CHECK, "integration_id": SOCKET_APP_ID},
+                                   {"context": GATE_CHECK, "integration_id": GATE_APP_ID}],
     }
     # Copilot reviews each PR once when it is opened (not drafts, not every
     # push). Its review never counts as approval or rejection, but its inline
