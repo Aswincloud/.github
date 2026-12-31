@@ -141,18 +141,15 @@ class TestPayloads:
         assert p["enforcement"] == "active"
         assert p["conditions"]["ref_name"]["include"] == ["~DEFAULT_BRANCH"]
 
-    def test_baseline_bypass_is_admin_breakglass_only(self, rr):
+    def test_baseline_has_no_bypass_not_even_owners(self, rr):
         p = rr.baseline_payload("some-repo")
         assert p["name"] == "org-baseline"
-        assert p["bypass_actors"] == [{"actor_id": 1,
-                                       "actor_type": "OrganizationAdmin",
-                                       "bypass_mode": "always"}]
+        assert p["bypass_actors"] == []
 
     def test_baseline_bypass_adds_readme_app_on_self_only(self, rr):
         actors = rr.baseline_payload(".github")["bypass_actors"]
-        assert {"actor_id": 1597322, "actor_type": "Integration",
-                "bypass_mode": "always"} in actors
-        assert len(actors) == 2
+        assert actors == [{"actor_id": 1597322, "actor_type": "Integration",
+                           "bypass_mode": "always"}]
 
     def test_codeowner_bypass_team_is_exempt(self, rr):
         p = rr.codeowner_payload(TEAM_ID, "some-repo")
@@ -206,10 +203,13 @@ class TestNorm:
     def test_identical_is_equal(self, rr):
         assert self.base_norm(rr) == self.base_norm(rr)
 
-    def test_org_admin_null_actor_id_is_not_drift(self, rr):
+    def test_owner_bypass_added_back_is_drift(self, rr):
         echoed = [{"actor_id": None, "actor_type": "OrganizationAdmin",
                    "bypass_mode": "always"}]
-        assert self.base_norm(rr, bypass=echoed) == self.base_norm(rr)
+        written = [dict(echoed[0], actor_id=1)]
+        assert self.base_norm(rr, bypass=echoed) != self.base_norm(rr)
+        # GitHub echoes null for the id we would have to write as 1
+        assert self.base_norm(rr, bypass=echoed) == self.base_norm(rr, bypass=written)
 
     def test_bypass_order_irrelevant(self, rr):
         p = rr.codeowner_payload(TEAM_ID, "r")
@@ -253,8 +253,9 @@ class TestNorm:
             rr.norm(p["rules"], rr.MANAGED_CODEOWNER, p["bypass_actors"])
 
     def test_extra_or_missing_actor_is_drift(self, rr):
-        want = self.base_norm(rr)
-        extra = rr.baseline_payload("r")["bypass_actors"] + [
+        p = rr.baseline_payload(".github")
+        want = self.base_norm(rr, bypass=p["bypass_actors"])
+        extra = p["bypass_actors"] + [
             {"actor_id": 7, "actor_type": "Team", "bypass_mode": "always"}]
         assert self.base_norm(rr, bypass=extra) != want
         assert self.base_norm(rr, bypass=[]) != want

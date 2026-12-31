@@ -4,9 +4,8 @@ name: Reconcile org baseline rulesets
 # active repo in the org:
 #
 #   org-baseline          Force-push/deletion block, PR required, thread
-#                         resolution, and the MERGE QUEUE. Org admins keep a
-#                         break-glass bypass so a bad required check or a jammed
-#                         queue can't permanently lock a repo.
+#                         resolution, and the MERGE QUEUE. No owner bypass; the
+#                         emergency exit is described in baseline_payload().
 #   org-codeowner-review  1 approval + code-owner review, with @<org>/admins on
 #                         the bypass list in mode "exempt".
 #
