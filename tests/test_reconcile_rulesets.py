@@ -28,7 +28,7 @@ def load(monkeypatch):
     def _load(dry_run=False, **env):
         base = {"ORG": ORG, "DRY_RUN": "true" if dry_run else "false",
                 "BYPASS_TEAM": None, "README_APP_ID": None,
-                "SOCKET_APP_ID": None, "NO_AUTO_APPROVE": None,
+                "SOCKET_APP_ID": None, "GATE_APP_ID": None, "NO_AUTO_APPROVE": None,
                 "MERGER_APP_ID": None, "GITHUB_STEP_SUMMARY": None}
         base.update(env)
         return load_module(RECONCILER, "reconcile_rulesets", monkeypatch, base)
@@ -113,12 +113,13 @@ class TestPayloads:
         assert p["min_entries_to_merge"] == 1
         assert p["min_entries_to_merge_wait_minutes"] == 0
 
-    def test_baseline_requires_socket_pinned_to_app(self, rr):
+    def test_baseline_requires_socket_and_gate_pinned_to_their_apps(self, rr):
         rsc = next(r for r in rr.baseline_rules()
                    if r["type"] == "required_status_checks")
         checks = rsc["parameters"]["required_status_checks"]
         assert checks == [{"context": "Socket Security: Pull Request Alerts",
-                           "integration_id": 156372}]
+                           "integration_id": 156372},
+                          {"context": "pr-sentinel", "integration_id": 6377807}]
 
     def test_socket_app_id_env_override(self, load):
         mod = load(SOCKET_APP_ID="99")
